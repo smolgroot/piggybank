@@ -48,8 +48,7 @@ originals are gone from the context, so piggybank forgets them and never points 
 ## Safety rails
 
 - Never touches Edit/Write/NotebookEdit/AskUserQuestion/ExitPlanMode/Todo output
-- File reads (`Read`, `view`) only get whole-file dedup. Partial elision there is opt-in
-  (`PIGGY_PARTIAL_READ=1`) because exact-match edits need the real lines
+- File reads (`Read`, `view`, `*read_file`) are never cleaned or partly elided; only whole-output dedup applies, because exact-match edits need the real lines
 - Outputs under 256 bytes are left alone, because a marker would cost more than it saves
 - State is per session, so two sessions never dedup against each other
 
@@ -60,7 +59,6 @@ originals are gone from the context, so piggybank forgets them and never points 
 | `PIGGY_OFF` | `0` | `1` disables the hook |
 | `PIGGY_MIN_BYTES` | `256` | ignore smaller outputs |
 | `PIGGY_RUN` | `8` | min repeated lines to elide |
-| `PIGGY_PARTIAL_READ` | `0` | allow run dedup on file reads |
 | `PIGGY_IDLE_MIN` | `60` | forget a session after this idle gap (matches Claude Code clearing old results) |
 | `PIGGY_HOME` | `~/.cache/piggybank` | state dir |
 

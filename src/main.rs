@@ -19,7 +19,7 @@ USAGE
                                wire hooks and the skill into your harness
   piggybank version
 
-ENV  PIGGY_OFF=1  PIGGY_MIN_BYTES=256  PIGGY_RUN=8  PIGGY_PARTIAL_READ=0  PIGGY_IDLE_MIN=60  PIGGY_HOME=<dir>
+ENV  PIGGY_OFF=1  PIGGY_MIN_BYTES=256  PIGGY_RUN=8  PIGGY_IDLE_MIN=60  PIGGY_HOME=<dir>
 ";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
