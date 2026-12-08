@@ -4,7 +4,7 @@ mod hook;
 mod init;
 mod store;
 
-use std::io::Read;
+use std::io::{Read, Write};
 
 const USAGE: &str = "piggybank: lossless dedup of agent tool output, to cut token bills
 
@@ -17,7 +17,7 @@ USAGE
   piggybank bill [FILE...]          real cost from Claude Code transcripts
                                --price I,CW,CR,O  override per-1M-token prices
   piggybank reset [--hook | --session S | --all]
-                               forget what a session has piggybank (after compaction)
+                               forget what a session has seen (after compaction)
   piggybank init [claude|copilot|all|auto] [--project] [--remove]
                                wire hooks and the skill into your harness
                                (Copilot support is experimental)
@@ -43,16 +43,17 @@ fn filter(args: &[String]) -> i32 {
         .or_else(|| std::env::var("PIGGY_SESSION").ok())
         .unwrap_or_else(|| "default".into());
     let label = flag(args, "--label").unwrap_or_else(|| "a command".into());
-    let input = stdin_string();
+    let mut bytes = Vec::new();
+    let _ = std::io::stdin().read_to_end(&mut bytes);
     let key = store::session_key(&session, None);
-    let Ok(mut sess) = store::Session::open(&key) else {
-        print!("{input}");
-        return 0;
-    };
-    let cfg = dedup::Config::for_tool(&label);
-    let out = dedup::process(&mut sess, &label, &input, &cfg).unwrap_or_else(|| input.clone());
-    store::log_stat(&key, &label, "", input.len(), out.len());
-    print!("{out}");
+    // Only UTF-8 text is deduplicated; anything else passes through byte for byte.
+    let new = std::str::from_utf8(&bytes).ok().and_then(|input| {
+        let mut sess = store::Session::open(&key).ok()?;
+        dedup::process(&mut sess, &label, input, &dedup::Config::for_tool(&label))
+    });
+    let out = new.as_ref().map_or(&bytes[..], |s| s.as_bytes());
+    store::log_stat(&key, &label, "", bytes.len(), out.len());
+    let _ = std::io::stdout().write_all(out);
     0
 }
 
@@ -70,22 +71,16 @@ fn show(args: &[String]) -> i32 {
 }
 
 fn stats() -> i32 {
-    let data = std::fs::read_to_string(store::root().join("stats.tsv")).unwrap_or_default();
     let (mut calls, mut hits, mut before, mut after) = (0u64, 0u64, 0u64, 0u64);
     let mut sessions = std::collections::HashSet::new();
-    for l in data.lines() {
-        let f: Vec<&str> = l.split('\t').collect();
-        if f.len() < 5 {
-            continue;
-        }
-        let (b, a): (u64, u64) = (f[3].parse().unwrap_or(0), f[4].parse().unwrap_or(0));
+    for r in store::read_log() {
         calls += 1;
-        sessions.insert(f[1].to_string());
-        before += b;
-        after += a;
-        if a < b {
+        before += r.before;
+        after += r.after;
+        if r.after < r.before {
             hits += 1;
         }
+        sessions.insert(r.key);
     }
     let saved = before.saturating_sub(after);
     let pct = if before > 0 { saved as f64 * 100.0 / before as f64 } else { 0.0 };
@@ -113,14 +108,25 @@ fn reset(args: &[String]) -> i32 {
 }
 
 fn bill_cmd(args: &[String]) -> i32 {
-    let price_override = flag(args, "--price").and_then(|s| bill::parse_price_override(&s));
-    let paths: Vec<std::path::PathBuf> = args
-        .iter()
-        .filter(|a| *a != "--price" && !args.iter().position(|x| x == "--price").map(|i| args.get(i + 1) == Some(a)).unwrap_or(false))
-        .map(std::path::PathBuf::from)
-        .collect();
-    let paths = if paths.is_empty() { bill::default_transcript_paths() } else { paths };
-    bill::print_bill(&paths, price_override.as_ref())
+    let mut price = None;
+    let mut paths = Vec::new();
+    let mut args = args.iter();
+    while let Some(a) = args.next() {
+        if a != "--price" {
+            paths.push(std::path::PathBuf::from(a));
+            continue;
+        }
+        let value = args.next().map_or("", String::as_str);
+        price = bill::parse_price_override(value);
+        if price.is_none() {
+            eprintln!("piggybank bill: --price needs 4 or 5 comma-separated prices, got `{value}`");
+            return 2;
+        }
+    }
+    if paths.is_empty() {
+        paths = bill::default_transcript_paths();
+    }
+    bill::print_bill(&paths, price.as_ref())
 }
 
 fn main() {

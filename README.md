@@ -24,11 +24,17 @@ agent can run `piggybank show`, and restart your agent. `PIGGY_VERSION`, `PIGGY_
 
 1. **Whole-output dedup**: identical to an earlier output in this **Session** → one Marker
 2. **Run dedup**: a block of at least 8 substantive lines that appears contiguously and in the same
-   order in one earlier output of this Session → one Marker naming that output. A line is
+   order in one earlier output of this Session → one Marker naming that output. Only lines the model
+   was shown unchanged there count, not ones that were elided, collapsed or cleaned. A line is
    substantive if it has 8 or more characters; shorter and blank lines may sit inside a Run but
    don't count. So a test rerun with one new failure keeps the new part
-3. In the lines that stay: strips ANSI codes, `\r` progress-bar redraws and trailing spaces, and
-   collapses 3 or more identical consecutive lines into one plus a Marker
+3. In the lines that stay: strips ANSI codes, `\r` progress-bar redraws, CRLF line endings and
+   trailing spaces, and collapses 3 or more identical consecutive lines into one plus a Marker. If
+   characters were stripped, a last-line Marker says so
+
+If the result of 2 and 3, Markers included, is not shorter than the Original, the Original passes
+through untouched. A repeat of an output that was shown shortened gets a Marker that says that,
+not that the text is already in context.
 
 Before a dedup Marker is written, the stored bytes are compared with the new output. A hash match
 alone never hides anything.
@@ -37,11 +43,8 @@ alone never hides anything.
 
 **Lossless** means that `piggybank show <id>` returns every elided **Original** byte for byte
 ([ADR-0001](docs/adr/0001-lossless-means-original-bytes.md)). The Original is stored locally before
-anything is changed. For a whole-output or repeated-line Marker, `show` returns the whole output;
-for a Run Marker, it returns exactly the elided lines.
-
-Stripping ANSI codes, redraws and trailing spaces adds no Marker, so the model is given no id for
-those changes.
+anything is changed. For a whole-output, repeated-line or cleanup Marker, `show` returns the whole
+output; for a Run Marker, it returns exactly the elided lines.
 
 `piggybank reset --all` deletes the stored Originals, after which old ids no longer resolve.
 
@@ -93,7 +96,7 @@ Session.
 | GitHub Copilot CLI / cloud agent (**experimental**: not tested against a real session) | `postToolUse` in `~/.copilot/hooks/piggybank.json` or `.github/hooks/` | `modifiedResult.textResultForLlm` |
 | Anything else that can pipe text | `cmd \| piggybank filter --session $ID --label "cmd"` | stdout |
 
-`filter` expects UTF-8 text: given other bytes it currently prints nothing.
+`filter` only dedups UTF-8 text. Any other input is passed through byte for byte.
 
 `piggybank init claude|copilot|all [--project] [--remove]` sets up a harness by hand. It is safe to
 rerun and backs up a JSON file before changing it. `--project` writes to `.claude/` or `.github/` in
@@ -107,6 +110,8 @@ teammates sharing those files need it at the same path.
   Grep, Glob, WebFetch, WebSearch, Task, Agent and MCP tools can change, and only in text fields
   (`stdout`, `stderr`, `content`, `output`, `result`, `text`, `file`). If you installed an earlier
   build, rerun `piggybank init`
+- Lists in other fields are not rewritten, so repeated Glob and Grep file lists (`filenames`) and
+  WebSearch results (`results`) are **not** deduplicated
 - File reads (`Read`, `view`, `*read_file`) are never cleaned or partly elided; only whole-output
   dedup applies, because exact-match edits need the real lines
 - Outputs under 256 bytes are left alone, because a Marker would cost more than it saves
@@ -139,15 +144,17 @@ This is hook activity only, not a savings claim: bytes are not billed tokens.
 
 Token usage from your Claude Code transcripts: input, cache-write, cache-read and output per model,
 priced from a built-in table of per-model API prices. A model missing from the table is shown as
-`(unpriced)`. It shows what a session cost, not what piggybank saved.
+`(unpriced)`. It shows what a conversation cost, not what piggybank saved. Subagent transcripts are
+added into their parent conversation. A transcript that can't be read, or a `--price` that can't be
+parsed, is an error.
 
 ```sh
-piggybank bill                        # sessions in the hook log, subagents included
-piggybank bill path/to/session.jsonl  # chosen transcripts
+piggybank bill                        # conversations in the hook log, subagents included
+piggybank bill path/to/<id>.jsonl     # chosen transcripts
 piggybank bill --price 3,3.75,0.30,15 # input, cache-write, cache-read, output per 1M tokens
 ```
 
-For each transcript it also lists calls that succeeded but are missing from the hook log
+For each conversation it also lists calls that succeeded but are missing from the hook log
 (`never ran`). Failed and denied calls are left out, because Claude Code doesn't send them to
 `PostToolUse`.
 

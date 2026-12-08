@@ -176,7 +176,12 @@ fn bill_default_discovery_maps_session_keys_to_transcripts_once() {
         .unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     let _ = std::fs::remove_dir_all(&tmp);
-    assert_eq!(stdout.matches("--- session").count(), 5, "stdout: {stdout}");
+    // Three conversations: subagent transcripts are rolled up under their parent.
+    assert_eq!(stdout.matches("--- conversation").count(), 3, "stdout: {stdout}");
+    assert!(!stdout.contains("session"), "stdout: {stdout}");
+    let both = stdout.split("--- conversation").find(|b| b.starts_with(" p/both\n")).unwrap();
+    assert!(both.contains("includes 2 subagent transcripts"), "stdout: {stdout}");
+    assert!(both.contains("total: 600021 input"), "stdout: {stdout}");
     assert!(stdout.contains("total: 604321 tokens"), "stdout: {stdout}");
 }
 
@@ -223,4 +228,28 @@ fn bill_reports_none_missing_when_every_call_was_logged() {
     let out = bill_after_hooking("all", &["toolu_logged", "toolu_missed"]);
     assert!(out.contains("  never ran: none\n"), "{out}");
     assert!(!out.contains("toolu_"), "{out}");
+}
+
+#[test]
+fn bill_unreadable_path_is_an_error() {
+    let good = fixture("known_model.jsonl");
+    let dir = fixture("");
+    for bad in ["/no/such/transcript.jsonl", dir.to_str().unwrap()] {
+        let (stdout, stderr, code) = run_bill(&[good.to_str().unwrap(), bad]);
+        assert_ne!(code, 0, "{bad}");
+        assert!(stderr.contains(bad), "{bad}: {stderr}");
+        assert!(stdout.is_empty(), "no partial bill: {stdout}");
+    }
+}
+
+#[test]
+fn bill_bad_price_is_an_error() {
+    let path = fixture("known_model.jsonl");
+    let p = path.to_str().unwrap();
+    for args in [&["--price", "3,4", p][..], &["--price", "a,b,c,d", p], &["--price", "nan,1,1,1", p], &[p, "--price"]] {
+        let (stdout, stderr, code) = run_bill(args);
+        assert_ne!(code, 0, "{args:?}");
+        assert!(stderr.contains("--price"), "{args:?}: {stderr}");
+        assert!(stdout.is_empty(), "{args:?}: {stdout}");
+    }
 }

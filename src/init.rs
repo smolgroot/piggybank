@@ -35,7 +35,9 @@ fn read_json(path: &Path) -> Result<Value, String> {
         Ok(s) if s.trim().is_empty() => Ok(json!({})),
         Ok(s) => serde_json::from_str(&s)
             .map_err(|e| format!("{} is not valid JSON ({e}); not touching it", path.display())),
-        Err(_) => Ok(json!({})),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        // Not UTF-8, or unreadable: writing over it would lose its bytes.
+        Err(e) => Err(format!("cannot read {} ({e}); not touching it", path.display())),
     }
 }
 

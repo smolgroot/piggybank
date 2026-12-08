@@ -1,4 +1,4 @@
-//! On-disk state: per-session index of piggybank outputs and their lines, global blob store, stats log.
+//! On-disk state: per-session index of seen outputs and their lines, global blob store, stats log.
 //! Append-only files, so a crash or a concurrent hook can never corrupt anything important.
 
 use std::collections::HashMap;
@@ -70,7 +70,19 @@ pub fn session_key(session: &str, agent: Option<&str>) -> String {
 
 pub struct Entry {
     pub label: String,
+    /// The model was shown this output unchanged, not cleaned or partly elided.
+    pub verbatim: bool,
 }
+
+/// An earlier Original, as indexed for Run dedup.
+pub struct Source {
+    pub hash: u64,
+    /// One hash per line of the Original, in order. `HIDDEN` where the model never saw it.
+    pub lines: Vec<u64>,
+}
+
+/// Stands for a line that was elided or altered, so no Run can include it.
+pub const HIDDEN: u64 = 0;
 
 pub struct Session {
     dir: PathBuf,
@@ -102,10 +114,11 @@ impl Session {
         let mut full = HashMap::new();
         if let Ok(idx) = fs::read_to_string(dir.join("index")) {
             for l in idx.lines() {
-                let mut p = l.splitn(2, '\t');
-                if let (Some(h), Some(label)) = (p.next(), p.next()) {
+                let mut p = l.splitn(3, '\t');
+                if let (Some(h), Some(verbatim), Some(label)) = (p.next(), p.next(), p.next()) {
                     if let Ok(h) = u64::from_str_radix(h, 16) {
-                        full.insert(h, Entry { label: label.to_string() });
+                        let verbatim = verbatim == "1";
+                        full.insert(h, Entry { label: label.to_string(), verbatim });
                     }
                 }
             }
@@ -113,30 +126,32 @@ impl Session {
         Ok(Session { dir, full })
     }
 
-    /// Each earlier Original's hash and its line hashes, in order. Read only when a call
+    /// The earlier Originals, in the order they were seen. Read only when a call
     /// looks for Runs, so a Whole-output dedup never pays for it.
     ///
     /// Records are binary: source hash, line count, line hashes, all little-endian u64.
     /// A damaged file can only lose or misplace candidates, which verify-on-hit rejects.
-    pub fn lines(&self) -> Vec<(u64, Vec<u64>)> {
+    pub fn sources(&self) -> Vec<Source> {
         let bytes = fs::read(self.dir.join("runs")).unwrap_or_default();
         let (chunks, _) = bytes.as_chunks::<8>();
         let mut words = chunks.iter().map(|c| u64::from_le_bytes(*c));
-        let mut lines = Vec::new();
-        while let (Some(src), Some(n)) = (words.next(), words.next()) {
+        let mut sources = Vec::new();
+        while let (Some(hash), Some(n)) = (words.next(), words.next()) {
             let n = usize::try_from(n).unwrap_or(usize::MAX);
-            lines.push((src, words.by_ref().take(n).collect()));
+            sources.push(Source { hash, lines: words.by_ref().take(n).collect() });
         }
-        lines
+        sources
     }
 
-    pub fn record_full(&mut self, h: u64, label: &str) {
+    pub fn record_full(&mut self, h: u64, label: &str, verbatim: bool) {
         if self.full.contains_key(&h) {
             self.touch();
             return;
         }
-        let _ = append(&self.dir.join("index"), &format!("{h:016x}\t{label}\n"));
-        self.full.insert(h, Entry { label: label.to_string() });
+        let label = label.replace(char::is_control, " ");
+        let line = format!("{h:016x}\t{}\t{label}\n", u8::from(verbatim));
+        let _ = append(&self.dir.join("index"), &line);
+        self.full.insert(h, Entry { label, verbatim });
     }
 
     /// Mark the session active (the idle clock runs from the index file's mtime).
@@ -147,9 +162,10 @@ impl Session {
         }
     }
 
-    pub fn record_lines(&self, src: u64, hs: &[u64]) {
+    pub fn record_source(&self, source: &Source) {
+        let hs = &source.lines;
         let mut rec = Vec::with_capacity((hs.len() + 2) * 8);
-        for w in [src, hs.len() as u64].iter().chain(hs) {
+        for w in [source.hash, hs.len() as u64].iter().chain(hs) {
             rec.extend_from_slice(&w.to_le_bytes());
         }
         if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(self.dir.join("runs")) {
@@ -172,27 +188,70 @@ pub fn get_blob(id: &str) -> Option<String> {
     fs::read_to_string(root().join("blobs").join(format!("{id}.txt"))).ok()
 }
 
-/// One stats.tsv line. The Session key (already safe, from `session_key`) stays in column 2 (`bill` reads it); `tool_use_id`
-/// is last and empty when the event has none.
-fn log_record(ts: u64, key: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) -> String {
-    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
-    format!(
-        "{ts}\t{key}\t{}\t{before}\t{after}\t{}\n",
-        clean(tool),
-        clean(tool_use_id)
-    )
+/// One call in the hook log, stats.tsv.
+#[derive(Debug, PartialEq)]
+pub struct LogRecord {
+    pub ts: u64,
+    /// The Session key, already safe (from `session_key`).
+    pub key: String,
+    pub tool: String,
+    /// Empty when the event has none.
+    pub tool_use_id: String,
+    /// Bytes of output before and after piggybank.
+    pub before: u64,
+    pub after: u64,
+}
+
+impl LogRecord {
+    fn to_line(&self) -> String {
+        let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            self.ts,
+            self.key,
+            clean(&self.tool),
+            self.before,
+            self.after,
+            clean(&self.tool_use_id)
+        )
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let mut f = line.split('\t');
+        Some(LogRecord {
+            ts: f.next()?.parse().unwrap_or(0),
+            key: f.next()?.to_string(),
+            tool: f.next()?.to_string(),
+            before: f.next()?.parse().unwrap_or(0),
+            after: f.next()?.parse().unwrap_or(0),
+            tool_use_id: f.next().unwrap_or("").to_string(),
+        })
+    }
+}
+
+fn log_path() -> PathBuf {
+    root().join("stats.tsv")
+}
+
+pub fn read_log() -> Vec<LogRecord> {
+    let data = fs::read_to_string(log_path()).unwrap_or_default();
+    data.lines().filter_map(LogRecord::parse).collect()
 }
 
 pub fn log_stat(key: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let record = LogRecord {
+        ts: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        key: key.to_string(),
+        tool: tool.to_string(),
+        tool_use_id: tool_use_id.to_string(),
+        before: before as u64,
+        after: after as u64,
+    };
     let _ = fs::create_dir_all(root());
-    let _ = append(
-        &root().join("stats.tsv"),
-        &log_record(ts, key, tool, tool_use_id, before, after),
-    );
+    let _ = append(&log_path(), &record.to_line());
 }
 
 /// Forget the main Session and all of its subagent Sessions.
@@ -220,11 +279,20 @@ mod tests {
 
     #[test]
     fn log_record_format() {
-        assert_eq!(
-            log_record(1700000000, "s1.a1", "Ba\tsh", "toolu_\n1", 10, 4),
-            "1700000000\ts1.a1\tBash\t10\t4\ttoolu_1\n"
-        );
-        assert_eq!(log_record(0, "s", "bash", "", 3, 3), "0\ts\tbash\t3\t3\t\n");
+        let record = LogRecord {
+            ts: 1700000000,
+            key: "s1.a1".into(),
+            tool: "Ba\tsh".into(),
+            tool_use_id: "toolu_\n1".into(),
+            before: 10,
+            after: 4,
+        };
+        let line = record.to_line();
+        assert_eq!(line, "1700000000\ts1.a1\tBash\t10\t4\ttoolu_1\n");
+        let read = LogRecord::parse(line.trim_end_matches('\n')).unwrap();
+        assert_eq!((read.tool.as_str(), read.tool_use_id.as_str()), ("Bash", "toolu_1"));
+        assert_eq!(LogRecord::parse("0\ts\tbash\t3\t3\t").unwrap().tool_use_id, "");
+        assert_eq!(LogRecord::parse("garbage"), None);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! `piggybank bill`: read Claude Code transcripts, sum token usage, price it.
 
-use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::collections::{BTreeMap, HashSet};
+use std::path::{Path, PathBuf};
 
 /// Token counts from one usage record.
 #[derive(Debug, Default, Clone)]
@@ -189,26 +189,22 @@ pub struct ModelSummary {
     pub cost: f64,
 }
 
-/// Summary of one transcript file.
+/// Summary of one conversation's transcripts.
 #[derive(Debug, Default)]
-pub struct TranscriptSummary {
-    pub models: HashMap<String, ModelSummary>,
+pub struct Summary {
+    pub models: BTreeMap<String, ModelSummary>,
     pub total_usage: Usage,
     pub total_cost: f64,
     pub has_unpriced: bool,
 }
 
-/// Summarize a transcript file. `price_override` applies to ALL models when given.
+/// Summarize transcripts together. `price_override` applies to ALL models when given.
 /// Each unique `message.id` is counted only once (Claude Code writes multiple
 /// JSONL lines per assistant message, all with identical usage).
-pub fn summarize_transcript(path: &Path, price_override: Option<&Prices>) -> TranscriptSummary {
-    let mut summary = TranscriptSummary::default();
-    let content = match std::fs::read_to_string(path) {
-        Ok(c) => c,
-        Err(_) => return summary,
-    };
+fn summarize(transcripts: &[String], price_override: Option<&Prices>) -> Summary {
+    let mut summary = Summary::default();
     let mut seen_ids: HashSet<String> = HashSet::new();
-    for line in content.lines() {
+    for line in transcripts.iter().flat_map(|t| t.lines()) {
         let Some(rec) = parse_line(line) else { continue };
         if !seen_ids.insert(rec.message_id.clone()) {
             continue; // already counted this message
@@ -238,37 +234,25 @@ pub fn summarize_transcript(path: &Path, price_override: Option<&Prices>) -> Tra
 /// Accepts 4 fields: "input,cache_write,cache_read,output" (write price for both TTLs)
 /// or 5 fields: "input,cache_write_5m,cache_write_1h,cache_read,output"
 pub fn parse_price_override(s: &str) -> Option<Prices> {
-    let parts: Vec<&str> = s.split(',').collect();
-    match parts.len() {
-        4 => {
-            let cw: f64 = parts[1].parse().ok()?;
-            Some(Prices {
-                input: parts[0].parse().ok()?,
-                cache_write_5m: cw,
-                cache_write_1h: cw,
-                cache_read: parts[2].parse().ok()?,
-                output: parts[3].parse().ok()?,
-            })
-        }
-        5 => Some(Prices {
-            input: parts[0].parse().ok()?,
-            cache_write_5m: parts[1].parse().ok()?,
-            cache_write_1h: parts[2].parse().ok()?,
-            cache_read: parts[3].parse().ok()?,
-            output: parts[4].parse().ok()?,
-        }),
-        _ => None,
-    }
+    let parts: Vec<f64> = s
+        .split(',')
+        .map(|p| p.parse().ok().filter(|v: &f64| v.is_finite() && *v >= 0.0))
+        .collect::<Option<_>>()?;
+    let (input, cache_write_5m, cache_write_1h, cache_read, output) = match parts[..] {
+        [i, cw, cr, o] => (i, cw, cw, cr, o),
+        [i, cw5, cw1h, cr, o] => (i, cw5, cw1h, cr, o),
+        _ => return None,
+    };
+    Some(Prices { input, cache_write_5m, cache_write_1h, cache_read, output })
 }
 
 /// `(tool_use_id, tool name)` of each call in a transcript that succeeded, so PostToolUse
 /// should have seen it. Failed and denied calls (`is_error`) and calls still without a
 /// result never reach that hook.
-fn completed_calls(path: &Path) -> Vec<(String, String)> {
-    let content = std::fs::read_to_string(path).unwrap_or_default();
+fn completed_calls(transcripts: &[String]) -> Vec<(String, String)> {
     let mut calls = Vec::new();
     let mut succeeded = HashSet::new();
-    for line in content.lines() {
+    for line in transcripts.iter().flat_map(|t| t.lines()) {
         let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
         let kind = v["type"].as_str();
         let Some(blocks) = v["message"]["content"].as_array() else { continue };
@@ -293,60 +277,103 @@ fn completed_calls(path: &Path) -> Vec<(String, String)> {
     calls
 }
 
-/// The tool_use_ids in the hook log (last column of stats.tsv).
-fn logged_ids() -> HashSet<String> {
-    let data = std::fs::read_to_string(crate::store::root().join("stats.tsv")).unwrap_or_default();
-    data.lines()
-        .filter_map(|l| l.split('\t').nth(5))
-        .map(str::to_string)
-        .collect()
+/// The transcripts of one conversation: the main agent's and its subagents'.
+struct Conversation {
+    /// `<project dir>/<session id>`: where its transcripts live.
+    dir: PathBuf,
+    transcripts: Vec<String>,
+    subagents: usize,
+}
+
+/// The conversation a transcript belongs to, and whether it is a subagent's.
+/// Subagents sit under `<project>/<session id>/subagents/`, beside `<project>/<session id>.jsonl`.
+fn conversation_of(path: &Path) -> (PathBuf, bool) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if name.starts_with("agent-") {
+        if let Some(subagents) = path.ancestors().find(|a| a.ends_with("subagents")) {
+            return (subagents.parent().unwrap_or(subagents).to_path_buf(), true);
+        }
+    }
+    let dir = match name.strip_suffix(".jsonl") {
+        Some(stem) => path.with_file_name(stem),
+        None => path.to_path_buf(),
+    };
+    (dir, false)
+}
+
+/// Reads every transcript before anything is printed, so a bad path never gives a partial bill.
+fn read_conversations(paths: &[PathBuf]) -> Result<Vec<Conversation>, String> {
+    let mut conversations: Vec<Conversation> = Vec::new();
+    for path in paths {
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        let (dir, subagent) = conversation_of(path);
+        let i = conversations.iter().position(|c| c.dir == dir).unwrap_or_else(|| {
+            conversations.push(Conversation { dir, transcripts: Vec::new(), subagents: 0 });
+            conversations.len() - 1
+        });
+        conversations[i].transcripts.push(text);
+        conversations[i].subagents += usize::from(subagent);
+    }
+    Ok(conversations)
+}
+
+fn tokens(u: &Usage) -> String {
+    format!(
+        "{} input, {} cache-write, {} cache-read, {} output",
+        u.input, u.total_cache_write(), u.cache_read, u.output,
+    )
+}
+
+fn print_models(models: &BTreeMap<String, ModelSummary>) {
+    for (model, ms) in models {
+        println!("  {model}: {}", tokens(&ms.usage));
+        if ms.priced {
+            println!("    ${:.4}", ms.cost);
+        } else {
+            println!("    (unpriced)");
+        }
+    }
 }
 
 /// Format and print the bill output.
-pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>) -> i32 {
+pub fn print_bill(paths: &[PathBuf], price_override: Option<&Prices>) -> i32 {
     if paths.is_empty() {
         eprintln!("piggybank bill: no transcript files found");
         return 1;
     }
+    let conversations = match read_conversations(paths) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("piggybank bill: {e}");
+            return 1;
+        }
+    };
 
-    let mut grand_usage = Usage::default();
-    let mut grand_cost = 0.0;
-    let mut grand_unpriced = false;
-    let mut grand_models: HashMap<String, ModelSummary> = HashMap::new();
+    let mut grand = Summary::default();
+    let logged: HashSet<String> = crate::store::read_log().into_iter().map(|r| r.tool_use_id).collect();
 
-    let logged = logged_ids();
-
-    for (i, path) in paths.iter().enumerate() {
-        let summary = summarize_transcript(path, price_override);
-        let label = path.file_name().and_then(|n| n.to_str()).unwrap_or("transcript");
-        let parent = path.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("?");
-
-        if paths.len() > 1 {
+    for (i, c) in conversations.iter().enumerate() {
+        let summary = summarize(&c.transcripts, price_override);
+        let heading = conversations.len() > 1 || c.subagents > 0;
+        if heading {
             if i > 0 { println!(); }
-            println!("--- session {parent}/{label}");
+            let name = |p: Option<&Path>| {
+                p.and_then(Path::file_name).map_or("?".into(), |n| n.to_string_lossy().into_owned())
+            };
+            println!("--- conversation {}/{}", name(c.dir.parent()), name(Some(&c.dir)));
+        }
+        if c.subagents > 0 {
+            let s = if c.subagents == 1 { "" } else { "s" };
+            println!("  includes {} subagent transcript{s}", c.subagents);
         }
 
-        for (model, ms) in &summary.models {
-            println!(
-                "  {model}: {} input, {} cache-write, {} cache-read, {} output",
-                ms.usage.input, ms.usage.total_cache_write(), ms.usage.cache_read, ms.usage.output,
-            );
-            if ms.priced {
-                println!("    ${:.4}", ms.cost);
-            } else {
-                println!("    (unpriced)");
-            }
+        print_models(&summary.models);
+        if heading && !summary.models.is_empty() {
+            println!("  total: {} = ${:.4}", tokens(&summary.total_usage), summary.total_cost);
         }
 
-        if paths.len() > 1 && !summary.models.is_empty() {
-            let u = &summary.total_usage;
-            println!(
-                "  total: {} input, {} cache-write, {} cache-read, {} output = ${:.4}",
-                u.input, u.total_cache_write(), u.cache_read, u.output, summary.total_cost,
-            );
-        }
-
-        let mut missed = completed_calls(path);
+        let mut missed = completed_calls(&c.transcripts);
         missed.retain(|(id, _)| !logged.contains(id));
         if missed.is_empty() {
             println!("  never ran: none");
@@ -358,44 +385,32 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
         }
 
         // Aggregate into grand totals
-        grand_usage.add(&summary.total_usage);
-        grand_cost += summary.total_cost;
-        if summary.has_unpriced { grand_unpriced = true; }
+        grand.total_usage.add(&summary.total_usage);
+        grand.total_cost += summary.total_cost;
+        grand.has_unpriced |= summary.has_unpriced;
         for (model, ms) in summary.models {
-            let entry = grand_models.entry(model).or_default();
+            let entry = grand.models.entry(model).or_default();
             entry.usage.add(&ms.usage);
             entry.cost += ms.cost;
             entry.priced = ms.priced;
         }
     }
 
-    // Grand total
-    if paths.len() > 1 {
+    if conversations.len() > 1 {
         println!();
     }
     println!("TOTAL");
-    for (model, ms) in &grand_models {
-        println!(
-            "  {model}: {} input, {} cache-write, {} cache-read, {} output",
-            ms.usage.input, ms.usage.total_cache_write(), ms.usage.cache_read, ms.usage.output,
-        );
-        if ms.priced {
-            println!("    ${:.4}", ms.cost);
-        } else {
-            println!("    (unpriced)");
-        }
-    }
-    let u = &grand_usage;
+    print_models(&grand.models);
     println!(
         "  total: {} tokens, ${:.4}{}",
-        u.total_tokens(),
-        grand_cost,
-        if grand_unpriced { " (some models unpriced)" } else { "" },
+        grand.total_usage.total_tokens(),
+        grand.total_cost,
+        if grand.has_unpriced { " (some models unpriced)" } else { "" },
     );
     0
 }
 
-/// Every `agent-*.jsonl` under a session's subagents directory, at any depth
+/// Every `agent-*.jsonl` under a conversation's subagents directory, at any depth
 /// (workflow subagents sit in `workflows/<run>/`).
 fn subagent_transcripts(dir: &Path, paths: &mut Vec<std::path::PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -409,21 +424,15 @@ fn subagent_transcripts(dir: &Path, paths: &mut Vec<std::path::PathBuf>) {
     }
 }
 
-/// Discover transcript paths from stats.tsv sessions.
+/// Discover the transcripts of the conversations in the hook log.
 /// Transcripts live at ~/.claude/projects/<project>/<session_id>.jsonl
 /// and subagent transcripts under <project>/<session_id>/subagents/.
-pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
-    let stats_path = crate::store::root().join("stats.tsv");
-    let data = std::fs::read_to_string(stats_path).unwrap_or_default();
-    let mut sessions = std::collections::HashSet::new();
-    for line in data.lines() {
-        let fields: Vec<&str> = line.split('\t').collect();
-        if fields.len() >= 2 {
-            // A Session key is `<session>` or `<session>.<agent>`; both bill the same session.
-            let session = fields[1].split('.').next().unwrap_or_default();
-            sessions.insert(session.to_string());
-        }
-    }
+pub fn default_transcript_paths() -> Vec<PathBuf> {
+    // A Session key is `<session id>` or `<session id>.<agent id>`: one conversation either way.
+    let sessions: HashSet<String> = crate::store::read_log()
+        .iter()
+        .map(|r| r.key.split('.').next().unwrap_or_default().to_string())
+        .collect();
 
     let mut paths = Vec::new();
     if let Some(home) = crate::store::home_dir() {
@@ -431,7 +440,7 @@ pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
         if let Ok(projects) = std::fs::read_dir(&claude_dir) {
             for project in projects.flatten() {
                 let project_path = project.path();
-                // Main session transcripts: <project>/<session_id>.jsonl
+                // Main agent transcripts: <project>/<session_id>.jsonl
                 if let Ok(entries) = std::fs::read_dir(&project_path) {
                     for entry in entries.flatten() {
                         let name = entry.file_name().to_string_lossy().to_string();
@@ -453,7 +462,10 @@ pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+
+    fn summarize_transcript(path: &Path, price_override: Option<&Prices>) -> Summary {
+        summarize(&[std::fs::read_to_string(path).unwrap()], price_override)
+    }
 
     fn fixture(name: &str) -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests").join("fixtures").join(name)
@@ -612,7 +624,7 @@ mod tests {
         assert!((cost - 9.75).abs() < 0.001, "got {cost}");
     }
 
-    // --- Seam 4: summarize_transcript ---
+    // --- Seam 4: summarize ---
 
     #[test]
     fn summarize_known_model_fixture() {

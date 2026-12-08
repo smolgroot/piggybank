@@ -214,7 +214,8 @@ fn show_returns_original_with_ansi_and_redraws() {
     let h = tmp("show-orig");
     // Input with ANSI codes and \r progress-bar redraws
     let raw = format!(
-        "\x1b[32mCompiling\x1b[0m foo v0.1.0\n10%\r50%\r100%\n{}",
+        "{}{}",
+        "\x1b[32mCompiling\x1b[0m foo v0.1.0\n10%\r50%\r100%\n".repeat(8),
         big_log()
     );
     // First sight: cleanup strips ANSI and resolves \r, so hook returns cleaned output
@@ -270,12 +271,10 @@ fn read_output_passthrough_then_marker() {
 #[test]
 fn run_marker_show_returns_the_exact_block() {
     let h = tmp("run-show");
-    // ANSI, trailing spaces, a blank line and repeats: all things cleanup would remove.
-    let block = (0..10)
-        .map(|i| format!("\x1b[32mtest\x1b[0m case_{i:03} ... ok   "))
-        .collect::<Vec<_>>()
-        .join("\n")
-        + "\n\nwarn: unused\nwarn: unused\nwarn: unused";
+    // ANSI, trailing spaces, a blank line and repeats: too few to be worth cleaning, so the
+    // model sees them verbatim and a later Run may include them.
+    let block = (0..10).map(|i| format!("test case_{i:03} ... ok")).collect::<Vec<_>>().join("\n")
+        + "\n\x1b[32mtest\x1b[0m done   \n\nwarn: unused\nwarn: unused\nwarn: unused";
     let first = format!("first run header\n{block}\nfirst run footer");
     run(&h, &["hook"], &claude_bash("s", "cargo test", &first));
     let second = format!("second header\n{block}\nsecond footer");
@@ -437,6 +436,133 @@ fn only_allowlisted_claude_tools_are_changed_but_every_tool_is_logged() {
     for tool in ["bash", "view", "powershell"] {
         assert!(dedups(&h, tool), "{tool} should be deduped");
     }
+}
+
+#[test]
+fn filter_passes_non_utf8_through_byte_for_byte() {
+    let h = tmp("filter-bytes");
+    let mut input = b"latin-1 caf\xe9 \x1b[32m\xff\x00\r\n".repeat(40);
+    input.push(0x80);
+    for sight in ["first", "repeat"] {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+            .arg("filter")
+            .env("PIGGY_HOME", &h)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        c.stdin.take().unwrap().write_all(&input).unwrap();
+        assert_eq!(c.wait_with_output().unwrap().stdout, input, "{sight}");
+    }
+}
+
+#[test]
+fn init_leaves_a_non_utf8_settings_file_alone() {
+    let h = tmp("init-bytes");
+    std::fs::create_dir_all(h.join(".claude")).unwrap();
+    let settings = b"{\"note\": \"caf\xe9\"}";
+    std::fs::write(h.join(".claude/settings.json"), settings).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .args(["init", "claude"])
+        .env("HOME", &h)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(!status.success());
+    assert_eq!(std::fs::read(h.join(".claude/settings.json")).unwrap(), settings);
+}
+
+/// 20 distinct lines, each wrapped in `before` and `after`.
+fn wrapped(before: &str, after: &str) -> String {
+    (0..20).map(|i| format!("{before}test module::case_{i:03} ... ok{after}\n")).collect()
+}
+
+#[test]
+fn every_kind_of_cleanup_leaves_a_marker_for_the_original() {
+    let cases = [
+        ("ansi", wrapped("\x1b[32m", "\x1b[0m")),
+        ("redraw", wrapped("downloading 10%\rdownloading 50%\r", "")),
+        ("trailing", wrapped("", "          ")),
+        // One byte per line, so it takes many lines to outweigh a Marker.
+        ("crlf", wrapped("", "\r").repeat(10)),
+    ];
+    for (name, raw) in cases {
+        let h = tmp(&format!("cleanup-{name}"));
+        let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "x", &raw)));
+        assert!(s.len() < raw.len(), "{name}: {s}");
+        assert!(!s.contains('\x1b') && !s.contains('\r'), "{name}: {s}");
+        assert_eq!(run(&h, &["show", marker_id(&s)], ""), raw, "{name}");
+    }
+}
+
+#[test]
+fn cleanup_that_would_not_shorten_leaves_the_original_alone() {
+    let log = big_log();
+    for (name, raw) in [
+        ("one-escape", format!("\x1b[1m{log}\x1b[0m")),
+        ("few-repeats", format!("{log}\nx\nx\nx")),
+    ] {
+        let h = tmp(&format!("no-gain-{name}"));
+        assert_eq!(run(&h, &["hook"], &claude_bash("s", "x", &raw)), "", "{name}");
+    }
+}
+
+#[test]
+fn an_unterminated_escape_never_swallows_lines() {
+    let h = tmp("osc");
+    let raw = format!("\x1b]0;title\n{}", wrapped("\x1b[32m", "\x1b[0m"));
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "x", &raw)));
+    assert!(s.contains("case_000") && s.contains("case_019"), "{s}");
+}
+
+#[test]
+fn a_run_never_claims_lines_that_cleanup_altered() {
+    let h = tmp("run-cleaned");
+    let altered = wrapped("\x1b[32m", "\x1b[0m");
+    run(&h, &["hook"], &claude_bash("s", "a", &altered));
+    // The model never saw these escape codes, so the same bytes again are not "in context".
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "b", &format!("{altered}one more line here"))));
+    assert!(!s.contains("lines identical"), "{s}");
+}
+
+#[test]
+fn a_run_never_claims_lines_that_were_elided() {
+    let h = tmp("run-elided");
+    let shared = numbered("shared", 0..20);
+    run(&h, &["hook"], &claude_bash("s", "first", &shared));
+    let second = format!("{}\n{shared}", numbered("fresh", 0..10));
+    run(&h, &["hook"], &claude_bash("s", "second", &second));
+    // `shared` was a Marker in "second", so only "first" showed it.
+    let third = format!("{second}\nthe end of the third");
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "third", &third)));
+    assert!(s.contains("10 lines identical to earlier output of Bash `second`,"), "{s}");
+    assert!(s.contains("20 lines identical to earlier output of Bash `first`,"), "{s}");
+}
+
+#[test]
+fn a_run_never_claims_collapsed_lines() {
+    let h = tmp("run-collapsed");
+    let repeats = "warning: unused variable\n".repeat(20);
+    run(&h, &["hook"], &claude_bash("s", "a", &repeats));
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "b", &format!("{repeats}done at last"))));
+    assert!(!s.contains("lines identical"), "{s}");
+}
+
+#[test]
+fn a_repeat_of_shortened_output_does_not_claim_the_full_text_is_in_context() {
+    let h = tmp("repeat-shortened");
+    let raw = wrapped("\x1b[32m", "\x1b[0m");
+    run(&h, &["hook"], &claude_bash("s", "cargo test", &raw));
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "cargo test", &raw)));
+    assert!(s.contains("identical to earlier output of Bash `cargo test`, which was shown shortened."), "{s}");
+    assert!(!s.contains("in context"), "{s}");
+    assert_eq!(run(&h, &["show", marker_id(&s)], ""), raw);
+
+    let log = big_log();
+    run(&h, &["hook"], &claude_bash("s", "ls", &log));
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "ls", &log)));
+    assert!(s.contains("already in context"), "shown verbatim: {s}");
 }
 
 #[test]

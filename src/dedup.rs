@@ -4,11 +4,11 @@
 //! Pipeline for one tool output:
 //!   1. whole-output dedup: identical to an earlier output this session -> one-line marker
 //!   2. run dedup: a block of >= N substantive lines found contiguously and in order in one
-//!      earlier Original this session -> one-line marker
+//!      earlier Original this session, and shown verbatim there -> one-line marker
 //!   3. in the lines that stay: strip ANSI escapes and carriage-return progress bars,
 //!      then collapse runs of identical consecutive lines
 
-use crate::store::{fnv, get_blob, id, put_blob, Session};
+use crate::store::{fnv, get_blob, id, put_blob, Session, Source, HIDDEN};
 use std::borrow::Cow;
 use std::collections::HashMap;
 
@@ -48,7 +48,8 @@ pub fn strip_ansi(s: &str) -> Cow<'_, str> {
                 Some('[') => {
                     it.next();
                     // CSI: params then a final byte in @..~
-                    for d in it.by_ref() {
+                    // A sequence never runs past its line, so cleanup never swallows one.
+                    while let Some(d) = it.next_if(|d| *d != '\n') {
                         if ('@'..='~').contains(&d) {
                             break;
                         }
@@ -57,7 +58,7 @@ pub fn strip_ansi(s: &str) -> Cow<'_, str> {
                 Some(']') => {
                     it.next();
                     // OSC: until BEL or ESC \
-                    while let Some(d) = it.next() {
+                    while let Some(d) = it.next_if(|d| *d != '\n') {
                         if d == '\x07' {
                             break;
                         }
@@ -68,7 +69,7 @@ pub fn strip_ansi(s: &str) -> Cow<'_, str> {
                     }
                 }
                 _ => {
-                    it.next();
+                    it.next_if(|d| *d != '\n');
                 }
             }
         } else {
@@ -89,7 +90,8 @@ pub fn strip_ansi(s: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-pub fn collapse_repeats(s: &str, orig_id: &str) -> String {
+/// Clears `seen` for each line it drops.
+pub fn collapse_repeats(s: &str, orig_id: &str, seen: &mut [bool]) -> String {
     let lines: Vec<&str> = s.split('\n').map(|l| l.trim_end()).collect();
     let mut out: Vec<Cow<str>> = Vec::with_capacity(lines.len());
     let mut i = 0;
@@ -106,6 +108,7 @@ pub fn collapse_repeats(s: &str, orig_id: &str) -> String {
                 orig_id,
                 n - 1
             ).into());
+            seen[i + 1..j].fill(false);
         } else {
             out.extend(lines[i..j].iter().map(|l| Cow::Borrowed(*l)));
         }
@@ -131,56 +134,70 @@ struct Run {
     len: usize,
     /// Which indexed Original it appears in, and at which line.
     src: usize,
-    at: usize,
+    start: usize,
 }
 
 /// The ordered index of earlier Originals, rebuilt each call. Only lines the current
 /// output also has are indexed: a Run can start nowhere else. Hashes only propose where a Run might be.
 struct RunIndex<'a> {
-    sources: &'a [(u64, Vec<u64>)],
-    at: HashMap<u64, Vec<(usize, usize)>>,
+    sources: &'a [Source],
+    /// Line hash -> (source, line) of each occurrence.
+    positions: HashMap<u64, Vec<(usize, usize)>>,
 }
 
 impl<'a> RunIndex<'a> {
-    fn new(sources: &'a [(u64, Vec<u64>)], current: &[u64]) -> Self {
-        let mut at: HashMap<u64, Vec<(usize, usize)>> =
+    fn new(sources: &'a [Source], current: &[u64]) -> Self {
+        let mut positions: HashMap<u64, Vec<(usize, usize)>> =
             current.iter().map(|h| (*h, Vec::new())).collect();
-        for (src, (_, hs)) in sources.iter().enumerate() {
-            for (pos, h) in hs.iter().enumerate() {
-                let Some(v) = at.get_mut(h) else { continue };
+        for (src, source) in sources.iter().enumerate() {
+            for (pos, h) in source.lines.iter().enumerate() {
+                let Some(v) = positions.get_mut(h) else { continue };
                 if v.len() < MAX_CANDIDATES {
                     v.push((src, pos));
                 }
             }
         }
-        RunIndex { sources, at }
+        RunIndex { sources, positions }
     }
 
     /// The longest block at the start of `hashes` that appears contiguously and in the
     /// same order in one earlier Original.
     fn longest(&self, hashes: &[u64]) -> Option<Run> {
         let mut best: Option<Run> = None;
-        for &(src, at) in self.at.get(hashes.first()?)? {
-            let theirs = &self.sources[src].1[at..];
+        for &(src, start) in self.positions.get(hashes.first()?)? {
+            let theirs = &self.sources[src].lines[start..];
             let len = hashes.iter().zip(theirs).take_while(|(a, b)| a == b).count();
             if best.as_ref().is_none_or(|b| len > b.len) {
-                best = Some(Run { len, src, at });
+                best = Some(Run { len, src, start });
             }
         }
         best
     }
 }
 
-/// Cleanup of the lines the model still sees.
-fn clean(lines: &[&str], orig_id: &str) -> String {
-    collapse_repeats(&strip_ansi(&lines.join("\n")), orig_id)
+/// Cleanup of the lines the model still sees. Sets `stripped` if characters were removed,
+/// and `seen[i]` if line i comes out verbatim.
+fn clean(lines: &[&str], orig_id: &str, stripped: &mut bool, seen: &mut [bool]) -> String {
+    let joined = lines.join("\n");
+    let ansi_free = strip_ansi(&joined);
+    // Cleanup never adds or removes a line, so the two line up.
+    for ((before, after), seen) in lines.iter().zip(ansi_free.split('\n')).zip(seen.iter_mut()) {
+        *seen = after.trim_end() == *before;
+        *stripped |= !*seen;
+    }
+    collapse_repeats(&ansi_free, orig_id, seen)
+}
+
+/// Says what cleanup removed, and carries the id of the Original (ADR-0001).
+fn cleanup_marker(orig_id: &str) -> String {
+    format!("[oink#{orig_id}: cleaned (ANSI codes, redraws, line endings or trailing spaces removed). Full text: `piggybank show {orig_id}`]")
 }
 
 /// Checks a proposed Run against the stored source Original, stores the elided block for
 /// `piggybank show`, and returns its Marker. None if any stored bytes don't match.
 fn marker(sess: &Session, src: u64, r: &Run, block: &[&str]) -> Option<String> {
     let stored = get_blob(&id(src))?;
-    if !stored.split('\n').skip(r.at).take(r.len).eq(block.iter().copied()) {
+    if !stored.split('\n').skip(r.start).take(r.len).eq(block.iter().copied()) {
         return None;
     }
     let text = block.join("\n");
@@ -198,18 +215,27 @@ fn marker(sess: &Session, src: u64, r: &Run, block: &[&str]) -> Option<String> {
 }
 
 /// Replaces Runs in the Original with Markers and cleans what is left between them.
-fn elide_runs(sess: &Session, lines: &[&str], hashes: &[u64], run: usize, orig_id: &str) -> String {
-    let sources = sess.lines();
+/// Adds the cleanup Marker if cleanup removed characters. Sets `seen` for lines shown verbatim.
+fn elide_runs(
+    sess: &Session,
+    lines: &[&str],
+    hashes: &[u64],
+    run: usize,
+    orig_id: &str,
+    seen: &mut [bool],
+) -> String {
+    let sources = sess.sources();
     let index = RunIndex::new(&sources, hashes);
     let mut out: Vec<String> = Vec::new();
     let (mut kept, mut i) = (0, 0);
+    let mut stripped = false;
     while i < lines.len() {
         let found = substantive(lines[i])
             .then(|| index.longest(&hashes[i..]))
             .flatten()
             .filter(|r| lines[i..i + r.len].iter().filter(|l| substantive(l)).count() >= run);
         let found = found.and_then(|r| {
-            let src = sources[r.src].0;
+            let src = sources[r.src].hash;
             Some((marker(sess, src, &r, &lines[i..i + r.len])?, r.len))
         });
         let Some((m, len)) = found else {
@@ -217,16 +243,23 @@ fn elide_runs(sess: &Session, lines: &[&str], hashes: &[u64], run: usize, orig_i
             continue;
         };
         if kept < i {
-            out.push(clean(&lines[kept..i], orig_id));
+            out.push(clean(&lines[kept..i], orig_id, &mut stripped, &mut seen[kept..i]));
         }
         out.push(m);
         i += len;
         kept = i;
     }
     if kept < lines.len() {
-        out.push(clean(&lines[kept..], orig_id));
+        out.push(clean(&lines[kept..], orig_id, &mut stripped, &mut seen[kept..]));
     }
-    out.join("\n")
+    let mut out = out.join("\n");
+    if stripped {
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&cleanup_marker(orig_id));
+    }
+    out
 }
 
 /// Verify on hit: the hash only proposes a candidate, the stored bytes decide.
@@ -259,22 +292,32 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
     // Whole-output dedup matches on Original hash.
     if let Some(e) = sess.full.get(&h) {
         sess.touch();
+        let shown = if e.verbatim { "already in context" } else { "which was shown shortened" };
         let m = format!(
-            "[oink#{0}: identical to earlier output of {1}, already in context. Full text: `piggybank show {0}`]",
+            "[oink#{0}: identical to earlier output of {1}, {shown}. Full text: `piggybank show {0}`]",
             id(h),
             e.label
         );
         return Some(m);
     }
 
-    sess.record_full(h, label);
-
     let lines: Vec<&str> = input.split('\n').collect();
-    let hashes = line_hashes(&lines);
+    let mut hashes = line_hashes(&lines);
+    let mut seen = vec![false; lines.len()];
     // Read tools: never cleaned or partly elided.
-    let out = (!cfg.is_read).then(|| elide_runs(sess, &lines, &hashes, cfg.run, &id(h)));
-    sess.record_lines(h, &hashes);
-    out.filter(|out| out != input)
+    let out = (!cfg.is_read).then(|| elide_runs(sess, &lines, &hashes, cfg.run, &id(h), &mut seen));
+    // Not worth it unless the result, Markers included, is shorter than the Original.
+    let out = out.filter(|out| out.len() < input.len());
+    if out.is_some() {
+        for (hash, seen) in hashes.iter_mut().zip(seen) {
+            if !seen {
+                *hash = HIDDEN;
+            }
+        }
+    }
+    sess.record_full(h, label, out.is_none());
+    sess.record_source(&Source { hash: h, lines: hashes });
+    out
 }
 
 #[cfg(test)]
@@ -298,10 +341,10 @@ mod tests {
     #[test]
     fn repeats() {
         let s = "a\nwarn x\nwarn x\nwarn x\nwarn x\nb";
-        let out = collapse_repeats(s, "abc123");
+        let out = collapse_repeats(s, "abc123", &mut [true; 6]);
         assert!(out.contains("[oink#abc123: line above repeated 3 more times"), "{out}");
         assert!(out.starts_with("a\nwarn x\n[oink#"), "{out}");
-        assert_eq!(collapse_repeats("x\nx\ny", "abc123"), "x\nx\ny");
+        assert_eq!(collapse_repeats("x\nx\ny", "abc123", &mut [true; 3]), "x\nx\ny");
     }
 
     /// PIGGY_HOME is process-wide, so tests that use it hold this lock while they run.
@@ -324,7 +367,7 @@ mod tests {
         let _h = test_home();
         let mut sess = Session::open("unit").unwrap();
         // Original has ANSI codes and \r redraws
-        let original = "\x1b[32mok line 1\x1b[0m\n10%\r50%\r100%\ndone\n".to_string()
+        let original = "\x1b[32mok line 1\x1b[0m\n10%\r50%\r100%\ndone\n".repeat(8)
             + &(0..60).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
         let cfg = Config { min_bytes: 16, run: 8, is_read: false };
         let result = process(&mut sess, "Bash `cargo test`", &original, &cfg);
@@ -364,10 +407,10 @@ mod tests {
 
     fn longest(sources: &[&[String]], current: &[String]) -> Option<(usize, usize, usize)> {
         let hashes = |l: &[String]| line_hashes(&l.iter().map(String::as_str).collect::<Vec<_>>());
-        let indexed: Vec<(u64, Vec<u64>)> = sources.iter().map(|s| (0, hashes(s))).collect();
+        let indexed: Vec<Source> = sources.iter().map(|s| Source { hash: 0, lines: hashes(s) }).collect();
         let current = hashes(current);
         let found = RunIndex::new(&indexed, &current).longest(&current);
-        found.map(|r| (r.src, r.at, r.len))
+        found.map(|r| (r.src, r.start, r.len))
     }
 
     #[test]
