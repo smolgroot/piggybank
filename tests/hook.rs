@@ -302,6 +302,81 @@ fn repeat_collapse_marker_carries_id() {
     assert_eq!(shown, input, "show must return the whole Original for repeat collapse markers");
 }
 
+/// Hook log rows without their timestamp.
+fn log_rows(home: &std::path::Path) -> Vec<Vec<String>> {
+    std::fs::read_to_string(home.join("stats.tsv"))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.split('\t').skip(1).map(String::from).collect())
+        .collect()
+}
+
+#[test]
+fn unchanged_output_is_logged_with_tool_use_id() {
+    let h = tmp("log-unchanged");
+    assert_eq!(run(&h, &["hook"], &claude_bash("s1", "echo hi", "hi")), "");
+    assert_eq!(log_rows(&h), [["s1", "Bash", "2", "2", "toolu_1"]]);
+}
+
+#[test]
+fn skipped_tool_is_logged() {
+    let h = tmp("log-skip");
+    let ev = json!({"session_id":"s","tool_name":"Edit","tool_input":{},"tool_use_id":"toolu_3",
+        "tool_response":{"content": big_log()}})
+    .to_string();
+    let n = big_log().len().to_string();
+    assert_eq!(run(&h, &["hook"], &ev), "");
+    assert_eq!(run(&h, &["hook"], &ev), "", "skipped tools are never deduped");
+    let row = ["s", "Edit", &n, &n, "toolu_3"];
+    assert_eq!(log_rows(&h), [row, row]);
+}
+
+#[test]
+fn event_without_tool_response_is_logged() {
+    let h = tmp("log-noresp");
+    let ev = json!({"session_id":"s","hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_4"}).to_string();
+    assert_eq!(run(&h, &["hook"], &ev), "");
+    assert_eq!(log_rows(&h), [["s", "Bash", "0", "0", "toolu_4"]]);
+}
+
+#[test]
+fn copilot_events_are_logged_without_tool_use_id() {
+    let h = tmp("log-copilot");
+    let ev = |tool: &str, result: &str| {
+        json!({"sessionId":"c1","toolName":tool,"toolArgs":"{}",
+            "toolResult":{"resultType":result,"textResultForLlm":"hello"}})
+        .to_string()
+    };
+    run(&h, &["hook"], &ev("bash", "success"));
+    run(&h, &["hook"], &ev("edit", "success"));
+    run(&h, &["hook"], &ev("bash", "failure"));
+    assert_eq!(
+        log_rows(&h),
+        [
+            ["c1", "bash", "5", "5", ""],
+            ["c1", "edit", "5", "5", ""],
+            ["c1", "bash", "5", "5", ""],
+        ]
+    );
+}
+
+#[test]
+fn stats_reports_activity_without_savings_claims() {
+    let h = tmp("stats");
+    let log = big_log();
+    run(&h, &["hook"], &claude_bash("s1", "cargo test", &log));
+    run(&h, &["hook"], &claude_bash("s1", "cargo test", &log));
+    run(&h, &["hook"], &claude_bash("s2", "echo hi", "hi"));
+    let out = run(&h, &["stats"], "");
+    let fields: Vec<Vec<&str>> = out.lines().map(|l| l.split_whitespace().collect()).collect();
+    assert_eq!(fields[0], ["sessions", "2"]);
+    assert_eq!(fields[1], ["calls", "3"]);
+    assert_eq!(fields[2], ["hits", "1"]);
+    assert_eq!(fields[3][..3], ["bytes", "in/out", "3480"]);
+    assert_eq!(fields.len(), 4, "{out}");
+    assert!(!out.contains("token") && !out.contains('$'), "{out}");
+}
+
 #[test]
 fn idle_gap_forgets_session() {
     let h = tmp("idle");

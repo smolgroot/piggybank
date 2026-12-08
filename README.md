@@ -66,13 +66,12 @@ originals are gone from the context, so piggybank forgets them and never points 
 
 ```
 sessions        12
-tool outputs    1840 (311 shrunk)
-bytes in/out    9.8M -> 6.1M  (-37.8%)
-tokens saved    ~925000  (bytes/4)
+calls           1840
+hits            311
+bytes in/out    9800000 -> 6100000  (-37.8%)
 ```
 
-Each saved token is saved again on every later turn that re-sends the context (less the
-prompt-cache discount), so the bill shrinks by more than this number.
+This is hook activity, not a savings claim: bytes are not billed tokens.
 
 ## Why another one? Because the others can't show you the bill
 
