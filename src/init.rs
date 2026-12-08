@@ -175,7 +175,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     if code == 0 && !remove {
-        println!("done. Restart your agent. `piggybank stats` shows savings.");
+        println!("done. Restart your agent. `piggybank stats` shows hook activity.");
     }
     code
 }

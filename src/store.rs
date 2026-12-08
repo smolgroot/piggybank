@@ -151,16 +151,27 @@ pub fn get_blob(id: &str) -> Option<String> {
     fs::read_to_string(root().join("blobs").join(format!("{id}.txt"))).ok()
 }
 
-pub fn log_stat(session: &str, tool: &str, before: usize, after: usize) {
+/// One stats.tsv line. The session key stays in column 2 (`bill` reads it); `tool_use_id`
+/// is last and empty when the event has none.
+fn log_record(ts: u64, session: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) -> String {
+    let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+    format!(
+        "{ts}\t{}\t{}\t{before}\t{after}\t{}\n",
+        sanitize(session),
+        clean(tool),
+        clean(tool_use_id)
+    )
+}
+
+pub fn log_stat(session: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let _ = fs::create_dir_all(root());
-    let tool: String = tool.chars().filter(|c| !c.is_control() && *c != '\t').collect();
     let _ = append(
         &root().join("stats.tsv"),
-        &format!("{ts}\t{}\t{tool}\t{before}\t{after}\n", sanitize(session)),
+        &log_record(ts, session, tool, tool_use_id, before, after),
     );
 }
 
@@ -171,4 +182,18 @@ pub fn reset_session(session: &str) {
 pub fn reset_all() {
     let _ = fs::remove_dir_all(root().join("sessions"));
     let _ = fs::remove_dir_all(root().join("blobs"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_record_format() {
+        assert_eq!(
+            log_record(1700000000, "s/1", "Ba\tsh", "toolu_\n1", 10, 4),
+            "1700000000\ts1\tBash\t10\t4\ttoolu_1\n"
+        );
+        assert_eq!(log_record(0, "s", "bash", "", 3, 3), "0\ts\tbash\t3\t3\t\n");
+    }
 }
