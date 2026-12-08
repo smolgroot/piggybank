@@ -1,3 +1,4 @@
+mod bill;
 mod dedup;
 mod hook;
 mod init;
@@ -12,7 +13,9 @@ USAGE
   piggybank filter [--session S] [--label L]
                                plain text stdin -> stdout, for any other harness
   piggybank show <id>               print the full text behind a [oink#id] marker
-  piggybank stats [--price USD]     savings so far (USD per 1M input tokens, default 3)
+  piggybank stats                   hook activity: sessions, calls, hits, bytes
+  piggybank bill [FILE...]          real cost from Claude Code transcripts
+                               --price I,CW,CR,O  override per-1M-token prices
   piggybank reset [--hook | --session S | --all]
                                forget what a session has piggybank (after compaction)
   piggybank init [claude|copilot|all|auto] [--project] [--remove]
@@ -47,7 +50,7 @@ fn filter(args: &[String]) -> i32 {
     };
     let cfg = dedup::Config::for_tool(&label);
     let out = dedup::process(&mut sess, &label, &input, &cfg).unwrap_or_else(|| input.clone());
-    store::log_stat(&key, &label, input.len(), out.len());
+    store::log_stat(&key, &label, "", input.len(), out.len());
     print!("{out}");
     0
 }
@@ -65,8 +68,7 @@ fn show(args: &[String]) -> i32 {
     }
 }
 
-fn stats(args: &[String]) -> i32 {
-    let price: f64 = flag(args, "--price").and_then(|p| p.parse().ok()).unwrap_or(3.0);
+fn stats() -> i32 {
     let data = std::fs::read_to_string(store::root().join("stats.tsv")).unwrap_or_default();
     let (mut calls, mut hits, mut before, mut after) = (0u64, 0u64, 0u64, 0u64);
     let mut sessions = std::collections::HashSet::new();
@@ -85,13 +87,11 @@ fn stats(args: &[String]) -> i32 {
         }
     }
     let saved = before.saturating_sub(after);
-    let tok = saved / 4; // ~4 bytes/token; an estimate, not a tokenizer
     let pct = if before > 0 { saved as f64 * 100.0 / before as f64 } else { 0.0 };
     println!("sessions        {}", sessions.len());
-    println!("tool outputs    {calls} ({hits} shrunk)");
+    println!("calls           {calls}");
+    println!("hits            {hits}");
     println!("bytes in/out    {before} -> {after}  (-{pct:.1}%)");
-    println!("tokens saved    ~{tok}  (bytes/4)");
-    println!("at ${price}/Mtok  ~${:.2}  per time each output is re-read: more with every turn", tok as f64 * price / 1e6);
     0
 }
 
@@ -111,6 +111,17 @@ fn reset(args: &[String]) -> i32 {
     0
 }
 
+fn bill_cmd(args: &[String]) -> i32 {
+    let price_override = flag(args, "--price").and_then(|s| bill::parse_price_override(&s));
+    let paths: Vec<std::path::PathBuf> = args
+        .iter()
+        .filter(|a| *a != "--price" && !args.iter().position(|x| x == "--price").map(|i| args.get(i + 1) == Some(a)).unwrap_or(false))
+        .map(std::path::PathBuf::from)
+        .collect();
+    let paths = if paths.is_empty() { bill::default_transcript_paths() } else { paths };
+    bill::print_bill(&paths, price_override.as_ref())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().cloned().unwrap_or_else(|| "help".into());
@@ -122,7 +133,8 @@ fn main() {
         }
         "filter" => filter(rest),
         "show" => show(rest),
-        "stats" => stats(rest),
+        "stats" => stats(),
+        "bill" => bill_cmd(rest),
         "reset" => reset(rest),
         "init" => init::run(rest),
         "version" | "--version" | "-V" => {
