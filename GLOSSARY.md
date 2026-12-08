@@ -24,4 +24,4 @@ A block of consecutive lines that appears contiguously and in the same order in 
 _Avoid_: Repeated lines, seen lines
 
 **Session**:
-One agent conversation whose context piggybank tracks; outputs are only ever deduplicated against earlier outputs of the same **Session**.
+The context of one agent in one conversation: the main agent and each subagent are separate **Sessions**. Outputs are only ever deduplicated against earlier outputs of the same **Session**.
