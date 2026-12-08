@@ -238,7 +238,10 @@ mod tests {
         assert_eq!(collapse_repeats("x\nx\ny", "abc123"), "x\nx\ny");
     }
 
-    fn test_home() -> std::path::PathBuf {
+    /// PIGGY_HOME is process-wide, so tests that use it hold this lock while they run.
+    fn test_home() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = std::env::temp_dir().join(format!(
             "piggy-unit-{}-{}",
             std::thread::current().name().unwrap_or("t"),
@@ -246,7 +249,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::env::set_var("PIGGY_HOME", &d);
-        d
+        guard
     }
 
     #[test]
