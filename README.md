@@ -22,7 +22,7 @@ drops a 55-token skill so the model knows what the markers mean. Restart your ag
 1. Strips ANSI codes and `\r` progress-bar redraws
 2. Collapses identical consecutive lines (`[oink: line above repeated 412 more times]`)
 3. **Whole-output dedup**: identical to anything earlier in this session → one-line marker
-4. **Run dedup**: ≥ 8 consecutive lines already piggybank this session → one-line marker
+4. **Run dedup**: ≥ 8 lines that appear together, in the same order, in one earlier output this session → one-line marker naming that output; `show` returns exactly the elided lines
    (re-running a test suite with one new failure keeps only the new part)
 
 It is **lossless**: every elided byte is stored locally, so `piggybank show <id>` gives it back. It never

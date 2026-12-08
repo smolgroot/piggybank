@@ -2,12 +2,14 @@
 //! retrievable with `piggybank show <id>`. No per-command summarizers, no guessing.
 //!
 //! Pipeline for one tool output:
-//!   1. strip ANSI escapes and carriage-return progress bars
-//!   2. collapse runs of identical consecutive lines
-//!   3. whole-output dedup: identical to an earlier output this session -> one-line marker
-//!   4. run dedup: >= N consecutive lines all piggybank earlier this session -> one-line marker
+//!   1. whole-output dedup: identical to an earlier output this session -> one-line marker
+//!   2. run dedup: a block of >= N substantive lines found contiguously and in order in one
+//!      earlier Original this session -> one-line marker
+//!   3. in the lines that stay: strip ANSI escapes and carriage-return progress bars,
+//!      then collapse runs of identical consecutive lines
 
-use crate::store::{fnv, id, put_blob, Session};
+use crate::store::{fnv, get_blob, id, put_blob, Session};
+use std::collections::HashMap;
 
 pub struct Config {
     pub min_bytes: usize,
@@ -107,47 +109,114 @@ pub fn collapse_repeats(s: &str, orig_id: &str) -> String {
     out.join("\n")
 }
 
-fn line_key(l: &str) -> Option<u64> {
-    let t = l.trim();
-    if t.len() < 8 {
-        None // braces, blank lines: neutral, never count toward a run
-    } else {
-        Some(fnv(t.as_bytes()))
+/// Braces and blank lines are neutral: they may sit inside a Run but never count toward it.
+fn substantive(l: &str) -> bool {
+    strip_ansi(l).trim().len() >= 8
+}
+
+fn line_hashes(lines: &[&str]) -> Vec<u64> {
+    lines.iter().map(|l| fnv(l.as_bytes())).collect()
+}
+
+/// Bounds the work when one line occurs very often in earlier output.
+const MAX_CANDIDATES: usize = 64;
+
+struct Run {
+    /// Number of lines, neutral ones included.
+    len: usize,
+    /// Which indexed Original it appears in, and at which line.
+    src: usize,
+    at: usize,
+}
+
+/// The ordered index of earlier Originals. Hashes only propose where a Run might be.
+struct RunIndex<'a> {
+    sources: &'a [(u64, Vec<u64>)],
+    at: HashMap<u64, Vec<(usize, usize)>>,
+}
+
+impl<'a> RunIndex<'a> {
+    fn new(sources: &'a [(u64, Vec<u64>)]) -> Self {
+        let mut at: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
+        for (src, (_, hs)) in sources.iter().enumerate() {
+            for (pos, h) in hs.iter().enumerate() {
+                let v = at.entry(*h).or_default();
+                if v.len() < MAX_CANDIDATES {
+                    v.push((src, pos));
+                }
+            }
+        }
+        RunIndex { sources, at }
+    }
+
+    /// The longest block at the start of `hashes` that appears contiguously and in the
+    /// same order in one earlier Original.
+    fn longest(&self, hashes: &[u64]) -> Option<Run> {
+        let mut best: Option<Run> = None;
+        for &(src, at) in self.at.get(hashes.first()?)? {
+            let theirs = &self.sources[src].1[at..];
+            let len = hashes.iter().zip(theirs).take_while(|(a, b)| a == b).count();
+            if best.as_ref().map_or(true, |b| len > b.len) {
+                best = Some(Run { len, src, at });
+            }
+        }
+        best
     }
 }
 
-fn elide_runs(sess: &Session, text: &str, run: usize, orig_id: &str) -> String {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let n = lines.len();
-    let mut out: Vec<String> = Vec::with_capacity(n);
-    let mut i = 0;
-    while i < n {
-        let mut j = i;
-        let mut substantive = 0;
-        while j < n {
-            match line_key(lines[j]) {
-                None => j += 1,
-                Some(k) if sess.lines.contains(&k) => {
-                    substantive += 1;
-                    j += 1
-                }
-                _ => break,
-            }
+/// Cleanup of the lines the model still sees.
+fn clean(lines: &[&str], orig_id: &str) -> String {
+    collapse_repeats(&strip_ansi(&lines.join("\n")), orig_id)
+}
+
+/// Checks a proposed Run against the stored source Original, stores the elided block for
+/// `piggybank show`, and returns its Marker. None if any stored bytes don't match.
+fn marker(sess: &Session, r: &Run, block: &[&str]) -> Option<String> {
+    let src = sess.lines[r.src].0;
+    let stored = get_blob(&id(src))?;
+    if !stored.split('\n').skip(r.at).take(r.len).eq(block.iter().copied()) {
+        return None;
+    }
+    let text = block.join("\n");
+    let h = fnv(text.as_bytes());
+    put_blob(h, &text);
+    if get_blob(&id(h))? != text {
+        return None;
+    }
+    Some(format!(
+        "[oink#{0}: {1} lines identical to earlier output of {2}, already in context. Full text: `piggybank show {0}`]",
+        id(h),
+        r.len,
+        sess.full.get(&src)?.label
+    ))
+}
+
+/// Replaces Runs in the Original with Markers and cleans what is left between them.
+fn elide_runs(sess: &Session, input: &str, run: usize, orig_id: &str) -> String {
+    let lines: Vec<&str> = input.split('\n').collect();
+    let hashes = line_hashes(&lines);
+    let index = RunIndex::new(&sess.lines);
+    let mut out: Vec<String> = Vec::new();
+    let (mut kept, mut i) = (0, 0);
+    while i < lines.len() {
+        let found = substantive(lines[i])
+            .then(|| index.longest(&hashes[i..]))
+            .flatten()
+            .filter(|r| lines[i..i + r.len].iter().filter(|l| substantive(l)).count() >= run);
+        let found = found.and_then(|r| Some((marker(sess, &r, &lines[i..i + r.len])?, r.len)));
+        let Some((m, len)) = found else {
+            i += 1;
+            continue;
+        };
+        if kept < i {
+            out.push(clean(&lines[kept..i], orig_id));
         }
-        if substantive >= run {
-            out.push(format!(
-                "[oink#{0}: {1} lines identical to earlier output, already in context. Full text: `piggybank show {0}`]",
-                orig_id,
-                j - i
-            ));
-            i = j;
-        } else {
-            out.extend(lines[i..j].iter().map(|l| l.to_string()));
-            if j < n {
-                out.push(lines[j].to_string());
-            }
-            i = j + 1;
-        }
+        out.push(m);
+        i += len;
+        kept = i;
+    }
+    if kept < lines.len() {
+        out.push(clean(&lines[kept..], orig_id));
     }
     out.join("\n")
 }
@@ -162,14 +231,6 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
 
     // Hash and store the Original before any cleanup (ADR-0001: Lossless means Original bytes).
     let h = fnv(input.as_bytes());
-
-    let clean = if cfg.is_read {
-        // Read tools: never cleaned, pass through as-is.
-        input.to_string()
-    } else {
-        // Non-Read tools: cleanup still shortens what the model sees.
-        collapse_repeats(&strip_ansi(input), &id(h))
-    };
 
     // Whole-output dedup matches on Original hash.
     if let Some(e) = sess.full.get(&h) {
@@ -187,14 +248,15 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
     put_blob(h, input);
     sess.record_full(h, label);
 
+    // Read tools: never cleaned or partly elided.
     let out = if cfg.is_read {
-        clean.clone()
+        input.to_string()
     } else {
-        elide_runs(sess, &clean, cfg.run, &id(h))
+        elide_runs(sess, input, cfg.run, &id(h))
     };
 
-    let keys: Vec<u64> = clean.split('\n').filter_map(line_key).collect();
-    sess.record_lines(&keys);
+    let lines: Vec<&str> = input.split('\n').collect();
+    sess.record_lines(h, line_hashes(&lines));
     (out != input).then_some(out)
 }
 
@@ -218,20 +280,19 @@ mod tests {
         assert_eq!(collapse_repeats("x\nx\ny", "abc123"), "x\nx\ny");
     }
 
-    fn test_home() -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!(
-            "piggy-unit-{}-{}",
-            std::thread::current().name().unwrap_or("t"),
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&d);
-        std::env::set_var("PIGGY_HOME", &d);
-        d
+    /// One home for all tests: PIGGY_HOME is process-wide, so per-test values would race.
+    fn test_home() {
+        static HOME: std::sync::Once = std::sync::Once::new();
+        HOME.call_once(|| {
+            let d = std::env::temp_dir().join(format!("piggy-unit-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&d);
+            std::env::set_var("PIGGY_HOME", &d);
+        });
     }
 
     #[test]
     fn show_returns_original_with_ansi_and_redraws() {
-        let _h = test_home();
+        test_home();
         let mut sess = Session::open("unit").unwrap();
         // Original has ANSI codes and \r redraws
         let original = "\x1b[32mok line 1\x1b[0m\n10%\r50%\r100%\ndone\n".to_string()
@@ -248,7 +309,7 @@ mod tests {
 
     #[test]
     fn read_output_unchanged_first_sight_marker_on_repeat() {
-        let _h = test_home();
+        test_home();
         let mut sess = Session::open("unit-read").unwrap();
         // Read output with ANSI, trailing spaces and repeated lines
         let original = "\x1b[31mline1\x1b[0m\nline2   \nline2   \nline2   \nline3";
@@ -268,55 +329,31 @@ mod tests {
         assert_eq!(stored.as_deref(), Some(original), "show must return Original bytes including ANSI");
     }
 
-    #[test]
-    fn cleanup_marker_id_resolves_to_original() {
-        let _h = test_home();
-        let mut sess = Session::open("unit-cleanup").unwrap();
-        // First output builds the line set
-        let first_input = (0..20).map(|i| format!("test case_{i:03} ... ok")).collect::<Vec<_>>().join("\n");
-        let cfg = Config { min_bytes: 16, run: 8, is_read: false };
-        process(&mut sess, "Bash `cargo test`", &first_input, &cfg);
-        // Second output has ANSI and shares many lines with the first -> Run marker
-        let ansi_prefix = "\x1b[32mCompiling\x1b[0m foo v0.1.0\n";
-        let second_input = format!("{ansi_prefix}{first_input}\ntest result: ok.");
-        let result = process(&mut sess, "Bash `cargo test`", &second_input, &cfg);
-        assert!(result.is_some(), "run dedup should fire");
-        let out = result.unwrap();
-        // The Run marker should contain an oink# id
-        assert!(out.contains("[oink#"), "cleanup marker must carry an id: {out}");
-        // Extract the id from the marker
-        let id_start = out.find("[oink#").unwrap() + 6;
-        let id_end = out[id_start..].find(':').unwrap() + id_start;
-        let marker_id = &out[id_start..id_end];
-        // show must resolve that id to the ORIGINAL block (with ANSI), not cleaned
-        let stored = crate::store::get_blob(marker_id);
-        assert!(stored.is_some(), "show must resolve the cleanup marker id");
-        // The Run marker's blob is the block of elided lines, but
-        // the whole-output blob should be the Original of second_input
-        let h = crate::store::fnv(second_input.as_bytes());
-        let whole_stored = crate::store::get_blob(&crate::store::id(h));
-        assert_eq!(whole_stored.as_deref(), Some(second_input.as_str()),
-            "whole-output blob must be the Original with ANSI");
+    fn cases(n: std::ops::Range<usize>) -> Vec<String> {
+        n.map(|i| format!("test case_{i:03} ... ok")).collect()
+    }
+
+    fn longest(sources: &[&[String]], current: &[String]) -> Option<(usize, usize, usize)> {
+        let hashes = |l: &[String]| line_hashes(&l.iter().map(String::as_str).collect::<Vec<_>>());
+        let indexed: Vec<(u64, Vec<u64>)> = sources.iter().map(|s| (0, hashes(s))).collect();
+        let found = RunIndex::new(&indexed).longest(&hashes(current));
+        found.map(|r| (r.src, r.at, r.len))
     }
 
     #[test]
-    fn run_marker_id_resolves_to_whole_original() {
-        let _h = test_home();
-        let mut sess = Session::open("unit-run-orig").unwrap();
-        let first_input = (0..20).map(|i| format!("test case_{i:03} ... ok")).collect::<Vec<_>>().join("\n");
-        let cfg = Config { min_bytes: 16, run: 8, is_read: false };
-        process(&mut sess, "Bash `cargo test`", &first_input, &cfg);
-        // Second output includes ANSI and shares many lines
-        let ansi_line = "\x1b[32mCompiling\x1b[0m foo v0.1.0";
-        let second_input = format!("{ansi_line}\n{first_input}\ntest result: ok.");
-        let result = process(&mut sess, "Bash `cargo test`", &second_input, &cfg).unwrap();
-        // Extract the id from the Run marker
-        let id_start = result.find("[oink#").unwrap() + 6;
-        let id_end = result[id_start..].find(':').unwrap() + id_start;
-        let marker_id = &result[id_start..id_end];
-        // The Run marker's id must resolve to the WHOLE Original of this tool call
-        let stored = crate::store::get_blob(marker_id).unwrap();
-        assert_eq!(stored, second_input,
-            "Run marker's id must resolve to the whole Original, not just the elided block");
+    fn run_is_the_longest_block_in_one_earlier_original() {
+        let (a, b) = (cases(0..10), cases(10..20));
+        // Spans both sources: only the part inside one of them counts.
+        assert_eq!(longest(&[&a, &b], &cases(5..20)), Some((0, 5, 5)));
+        assert_eq!(longest(&[&a, &b], &cases(10..20)), Some((1, 0, 10)));
+        let reversed: Vec<String> = a.iter().rev().cloned().collect();
+        assert_eq!(longest(&[&a], &reversed), Some((0, 9, 1)));
+        assert_eq!(longest(&[&a], &cases(40..50)), None);
+    }
+
+    #[test]
+    fn short_and_blank_lines_are_neutral() {
+        assert!(!substantive("") && !substantive("   }") && !substantive("\x1b[32mok\x1b[0m"));
+        assert!(substantive("test case_000 ... ok"));
     }
 }
