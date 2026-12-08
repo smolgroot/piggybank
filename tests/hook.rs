@@ -413,7 +413,8 @@ fn idle_gap_forgets_session() {
 /// Feed the same big output twice and say whether the second one was changed.
 fn dedups(home: &std::path::Path, tool: &str) -> bool {
     let event = json!({
-        "session_id": tool, "tool_name": tool, "tool_use_id": "toolu_1",
+        // "Bash" and "bash" must not share state on a case-insensitive filesystem.
+        "session_id": format!("{tool}-{}", tool.starts_with(char::is_lowercase)), "tool_name": tool, "tool_use_id": "toolu_1",
         "tool_input": {}, "tool_response": {"content": big_log()}
     })
     .to_string();

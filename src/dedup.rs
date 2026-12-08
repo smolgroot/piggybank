@@ -310,7 +310,8 @@ mod tests {
         let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = std::env::temp_dir().join(format!(
             "piggy-unit-{}-{}",
-            std::thread::current().name().unwrap_or("t"),
+            // Test thread names contain "::", which Windows rejects in a path.
+            std::thread::current().name().unwrap_or("t").replace(':', "-"),
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&d);
