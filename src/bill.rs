@@ -1,13 +1,14 @@
 //! `piggybank bill`: read Claude Code transcripts, sum token usage, price it.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// Token counts from one usage record.
 #[derive(Debug, Default, Clone)]
 pub struct Usage {
     pub input: u64,
-    pub cache_creation: u64,
+    pub cache_write_5m: u64,
+    pub cache_write_1h: u64,
     pub cache_read: u64,
     pub output: u64,
 }
@@ -15,13 +16,18 @@ pub struct Usage {
 impl Usage {
     pub fn add(&mut self, other: &Usage) {
         self.input += other.input;
-        self.cache_creation += other.cache_creation;
+        self.cache_write_5m += other.cache_write_5m;
+        self.cache_write_1h += other.cache_write_1h;
         self.cache_read += other.cache_read;
         self.output += other.output;
     }
 
+    pub fn total_cache_write(&self) -> u64 {
+        self.cache_write_5m + self.cache_write_1h
+    }
+
     pub fn total_tokens(&self) -> u64 {
-        self.input + self.cache_creation + self.cache_read + self.output
+        self.input + self.total_cache_write() + self.cache_read + self.output
     }
 }
 
@@ -29,7 +35,8 @@ impl Usage {
 #[derive(Debug, Clone)]
 pub struct Prices {
     pub input: f64,
-    pub cache_creation: f64,
+    pub cache_write_5m: f64,
+    pub cache_write_1h: f64,
     pub cache_read: f64,
     pub output: f64,
 }
@@ -37,42 +44,137 @@ pub struct Prices {
 impl Prices {
     pub fn cost(&self, u: &Usage) -> f64 {
         u.input as f64 * self.input / 1e6
-            + u.cache_creation as f64 * self.cache_creation / 1e6
+            + u.cache_write_5m as f64 * self.cache_write_5m / 1e6
+            + u.cache_write_1h as f64 * self.cache_write_1h / 1e6
             + u.cache_read as f64 * self.cache_read / 1e6
             + u.output as f64 * self.output / 1e6
     }
 }
 
-/// Built-in pricing table. Model name prefixes are matched: "claude-sonnet-4-*" etc.
-fn builtin_prices(model: &str) -> Option<Prices> {
-    if model.starts_with("claude-sonnet-4") {
-        Some(Prices { input: 3.0, cache_creation: 3.75, cache_read: 0.30, output: 15.0 })
-    } else if model.starts_with("claude-opus-4") {
-        Some(Prices { input: 15.0, cache_creation: 18.75, cache_read: 1.50, output: 75.0 })
-    } else if model.starts_with("claude-haiku-3.5") || model.starts_with("claude-3-5-haiku") {
-        Some(Prices { input: 0.80, cache_creation: 1.0, cache_read: 0.08, output: 4.0 })
-    } else {
-        None
+/// A pricing table entry: model prefix and prices.
+struct PriceEntry {
+    prefix: &'static str,
+    prices: Prices,
+}
+
+/// Build prices from base input/output rates and cache read override.
+/// Cache write 5m = 1.25x input, cache write 1h = 2x input.
+/// Cache read = `cache_read` (explicitly set per model).
+fn make_prices(input: f64, output: f64, cache_read: f64) -> Prices {
+    Prices {
+        input,
+        cache_write_5m: input * 1.25,
+        cache_write_1h: input * 2.0,
+        cache_read,
+        output,
     }
+}
+
+/// Built-in pricing table. Sorted longest prefix first so that e.g.
+/// "claude-opus-5-5" matches before "claude-opus-5".
+///
+/// Prices from the Anthropic API (Dec 2026). Cache writes are 1.25x (5m TTL)
+/// or 2x (1h TTL) base input. Cache reads vary by model.
+fn pricing_table() -> Vec<PriceEntry> {
+    vec![
+        // Fable / Mythos 5.2: $8 input, $40 output, cache read $0.20
+        PriceEntry { prefix: "claude-fable-5-2",   prices: make_prices(8.0,  40.0, 0.20) },
+        PriceEntry { prefix: "claude-mythos-5-2",  prices: make_prices(8.0,  40.0, 0.20) },
+        // Fable / Mythos 5.1: $10 input, $50 output, cache read $0.25
+        PriceEntry { prefix: "claude-fable-5-1",   prices: make_prices(10.0, 50.0, 0.25) },
+        PriceEntry { prefix: "claude-mythos-5-1",  prices: make_prices(10.0, 50.0, 0.25) },
+        // Fable 5: $10 input, $50 output, cache read 0.1x = $1.00
+        PriceEntry { prefix: "claude-fable-5",     prices: make_prices(10.0, 50.0, 1.00) },
+        // Opus 5.5: $4 input, $20 output, cache read $0.20
+        PriceEntry { prefix: "claude-opus-5-5",    prices: make_prices(4.0,  20.0, 0.20) },
+        // Opus 5: $5 input, $25 output, cache read 0.1x = $0.50
+        PriceEntry { prefix: "claude-opus-5",      prices: make_prices(5.0,  25.0, 0.50) },
+        // Opus 4.8: $5 input, $25 output, cache read 0.1x = $0.50
+        PriceEntry { prefix: "claude-opus-4-8",    prices: make_prices(5.0,  25.0, 0.50) },
+        // Opus 4.7: $5 input, $25 output, cache read 0.1x = $0.50
+        PriceEntry { prefix: "claude-opus-4-7",    prices: make_prices(5.0,  25.0, 0.50) },
+        // Opus 4.6: $5 input, $25 output, cache read 0.1x = $0.50
+        PriceEntry { prefix: "claude-opus-4-6",    prices: make_prices(5.0,  25.0, 0.50) },
+        // Sonnet 5.5: $2 input, $10 output, cache read $0.10
+        PriceEntry { prefix: "claude-sonnet-5-5",  prices: make_prices(2.0,  10.0, 0.10) },
+        // Sonnet 5: $2 input, $10 output, cache read 0.1x = $0.20
+        PriceEntry { prefix: "claude-sonnet-5",    prices: make_prices(2.0,  10.0, 0.20) },
+        // Sonnet 4.6: $3 input, $15 output, cache read 0.1x = $0.30
+        PriceEntry { prefix: "claude-sonnet-4-6",  prices: make_prices(3.0,  15.0, 0.30) },
+        // Haiku 5.5: $0.10 input, $0.50 output, cache read 0.1x = $0.01
+        PriceEntry { prefix: "claude-haiku-5-5",   prices: make_prices(0.10, 0.50, 0.01) },
+        // Haiku 4.5: $1 input, $5 output, cache read 0.1x = $0.10
+        PriceEntry { prefix: "claude-haiku-4-5",   prices: make_prices(1.0,  5.0,  0.10) },
+    ]
+}
+
+/// Match a model ID against a prefix. Matches if the model is exactly the
+/// prefix, or is the prefix followed by a hyphen and a date stamp (8+ digits).
+/// This prevents "claude-fable-5-20260101" from matching "claude-fable-5-2".
+fn model_matches(model: &str, prefix: &str) -> bool {
+    if model == prefix {
+        return true;
+    }
+    if let Some(rest) = model.strip_prefix(prefix) {
+        if let Some(after_dash) = rest.strip_prefix('-') {
+            return after_dash.len() >= 8
+                && after_dash.as_bytes().iter().take(8).all(|b| b.is_ascii_digit());
+        }
+    }
+    false
+}
+
+/// Look up built-in prices for a model ID.
+pub fn builtin_prices(model: &str) -> Option<Prices> {
+    for entry in &pricing_table() {
+        if model_matches(model, entry.prefix) {
+            return Some(entry.prices.clone());
+        }
+    }
+    None
 }
 
 /// Parsed from one transcript JSONL line.
 #[derive(Debug)]
 pub struct LineRecord {
+    pub message_id: String,
     pub model: String,
     pub usage: Usage,
 }
 
 /// Parse a single JSONL line. Returns None for malformed or usage-less lines.
+///
+/// Real Claude Code transcript format:
+///   {"type":"assistant","message":{"id":"msg_...","model":"claude-...","usage":{...}},...}
+/// Model and usage are inside the `message` object.
 pub fn parse_line(line: &str) -> Option<LineRecord> {
     let v: serde_json::Value = serde_json::from_str(line).ok()?;
-    let model = v.get("model")?.as_str()?;
-    let usage = v.get("message")?.get("usage")?;
+    let msg = v.get("message")?;
+    let model = msg.get("model")?.as_str()?;
+    let message_id = msg.get("id")?.as_str()?;
+    let usage = msg.get("usage")?;
+    let input = usage.get("input_tokens")?.as_u64().unwrap_or(0);
+
+    // Cache write TTL breakdown
+    let cache_creation = usage.get("cache_creation");
+    let (cw5, cw1h) = if let Some(cc) = cache_creation.and_then(|c| c.as_object()) {
+        (
+            cc.get("ephemeral_5m_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+            cc.get("ephemeral_1h_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+        )
+    } else {
+        // Fallback: treat total cache_creation_input_tokens as 5m (the default TTL)
+        let total = usage.get("cache_creation_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+        (total, 0)
+    };
+
     Some(LineRecord {
+        message_id: message_id.to_string(),
         model: model.to_string(),
         usage: Usage {
-            input: usage.get("input_tokens")?.as_u64().unwrap_or(0),
-            cache_creation: usage.get("cache_creation_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
+            input,
+            cache_write_5m: cw5,
+            cache_write_1h: cw1h,
             cache_read: usage.get("cache_read_input_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
             output: usage.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0),
         },
@@ -97,14 +199,20 @@ pub struct TranscriptSummary {
 }
 
 /// Summarize a transcript file. `price_override` applies to ALL models when given.
+/// Each unique `message.id` is counted only once (Claude Code writes multiple
+/// JSONL lines per assistant message, all with identical usage).
 pub fn summarize_transcript(path: &Path, price_override: Option<&Prices>) -> TranscriptSummary {
     let mut summary = TranscriptSummary::default();
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
         Err(_) => return summary,
     };
+    let mut seen_ids: HashSet<String> = HashSet::new();
     for line in content.lines() {
         let Some(rec) = parse_line(line) else { continue };
+        if !seen_ids.insert(rec.message_id.clone()) {
+            continue; // already counted this message
+        }
         let entry = summary.models.entry(rec.model.clone()).or_default();
         entry.usage.add(&rec.usage);
         summary.total_usage.add(&rec.usage);
@@ -126,16 +234,31 @@ pub fn summarize_transcript(path: &Path, price_override: Option<&Prices>) -> Tra
     summary
 }
 
-/// Parse a --price flag value: "input,cache_write,cache_read,output" per 1M tokens.
+/// Parse a --price flag value per 1M tokens.
+/// Accepts 4 fields: "input,cache_write,cache_read,output" (write price for both TTLs)
+/// or 5 fields: "input,cache_write_5m,cache_write_1h,cache_read,output"
 pub fn parse_price_override(s: &str) -> Option<Prices> {
     let parts: Vec<&str> = s.split(',').collect();
-    if parts.len() != 4 { return None; }
-    Some(Prices {
-        input: parts[0].parse().ok()?,
-        cache_creation: parts[1].parse().ok()?,
-        cache_read: parts[2].parse().ok()?,
-        output: parts[3].parse().ok()?,
-    })
+    match parts.len() {
+        4 => {
+            let cw: f64 = parts[1].parse().ok()?;
+            Some(Prices {
+                input: parts[0].parse().ok()?,
+                cache_write_5m: cw,
+                cache_write_1h: cw,
+                cache_read: parts[2].parse().ok()?,
+                output: parts[3].parse().ok()?,
+            })
+        }
+        5 => Some(Prices {
+            input: parts[0].parse().ok()?,
+            cache_write_5m: parts[1].parse().ok()?,
+            cache_write_1h: parts[2].parse().ok()?,
+            cache_read: parts[3].parse().ok()?,
+            output: parts[4].parse().ok()?,
+        }),
+        _ => None,
+    }
 }
 
 /// Format and print the bill output.
@@ -163,7 +286,7 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
         for (model, ms) in &summary.models {
             println!(
                 "  {model}: {} input, {} cache-write, {} cache-read, {} output",
-                ms.usage.input, ms.usage.cache_creation, ms.usage.cache_read, ms.usage.output,
+                ms.usage.input, ms.usage.total_cache_write(), ms.usage.cache_read, ms.usage.output,
             );
             if ms.priced {
                 println!("    ${:.4}", ms.cost);
@@ -176,7 +299,7 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
             let u = &summary.total_usage;
             println!(
                 "  total: {} input, {} cache-write, {} cache-read, {} output = ${:.4}",
-                u.input, u.cache_creation, u.cache_read, u.output, summary.total_cost,
+                u.input, u.total_cache_write(), u.cache_read, u.output, summary.total_cost,
             );
         }
 
@@ -200,7 +323,7 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
     for (model, ms) in &grand_models {
         println!(
             "  {model}: {} input, {} cache-write, {} cache-read, {} output",
-            ms.usage.input, ms.usage.cache_creation, ms.usage.cache_read, ms.usage.output,
+            ms.usage.input, ms.usage.total_cache_write(), ms.usage.cache_read, ms.usage.output,
         );
         if ms.priced {
             println!("    ${:.4}", ms.cost);
@@ -219,6 +342,8 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
 }
 
 /// Discover transcript paths from stats.tsv sessions.
+/// Transcripts live at ~/.claude/projects/<project>/<session_id>.jsonl
+/// and subagent transcripts at <project>/<session_id>/subagents/*.jsonl.
 pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
     let stats_path = crate::store::root().join("stats.tsv");
     let data = std::fs::read_to_string(stats_path).unwrap_or_default();
@@ -235,14 +360,24 @@ pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
         let claude_dir = home.join(".claude").join("projects");
         if let Ok(projects) = std::fs::read_dir(&claude_dir) {
             for project in projects.flatten() {
-                let sessions_dir = project.path().join("sessions");
-                if let Ok(session_dirs) = std::fs::read_dir(&sessions_dir) {
-                    for sess_dir in session_dirs.flatten() {
-                        let name = sess_dir.file_name().to_string_lossy().to_string();
-                        if sessions.contains(&name) {
-                            let transcript = sess_dir.path().join("transcript.jsonl");
-                            if transcript.exists() {
-                                paths.push(transcript);
+                let project_path = project.path();
+                // Main session transcripts: <project>/<session_id>.jsonl
+                if let Ok(entries) = std::fs::read_dir(&project_path) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name().to_string_lossy().to_string();
+                        if let Some(session_id) = name.strip_suffix(".jsonl") {
+                            if sessions.contains(session_id) {
+                                paths.push(entry.path());
+                                // Subagent transcripts: <project>/<session_id>/subagents/*.jsonl
+                                let subagents_dir = project_path.join(session_id).join("subagents");
+                                if let Ok(subs) = std::fs::read_dir(&subagents_dir) {
+                                    for sub in subs.flatten() {
+                                        let sub_name = sub.file_name().to_string_lossy().to_string();
+                                        if sub_name.ends_with(".jsonl") {
+                                            paths.push(sub.path());
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -265,14 +400,25 @@ mod tests {
     // --- Seam 1: parse_line ---
 
     #[test]
-    fn parse_line_extracts_usage_and_model() {
-        let line = r#"{"type":"assistant","message":{"usage":{"input_tokens":1000,"cache_creation_input_tokens":500,"cache_read_input_tokens":200,"output_tokens":100}},"model":"claude-sonnet-4-20250514"}"#;
+    fn parse_line_extracts_usage_model_and_id() {
+        let line = r#"{"type":"assistant","message":{"id":"msg_001","model":"claude-sonnet-4-6","usage":{"input_tokens":1000,"cache_creation_input_tokens":500,"cache_read_input_tokens":200,"output_tokens":100,"cache_creation":{"ephemeral_5m_input_tokens":300,"ephemeral_1h_input_tokens":200}}}}"#;
         let rec = parse_line(line).unwrap();
-        assert_eq!(rec.model, "claude-sonnet-4-20250514");
+        assert_eq!(rec.model, "claude-sonnet-4-6");
+        assert_eq!(rec.message_id, "msg_001");
         assert_eq!(rec.usage.input, 1000);
-        assert_eq!(rec.usage.cache_creation, 500);
+        assert_eq!(rec.usage.cache_write_5m, 300);
+        assert_eq!(rec.usage.cache_write_1h, 200);
         assert_eq!(rec.usage.cache_read, 200);
         assert_eq!(rec.usage.output, 100);
+    }
+
+    #[test]
+    fn parse_line_fallback_no_cache_creation_object() {
+        // When cache_creation sub-object is missing, fall back to cache_creation_input_tokens as 5m
+        let line = r#"{"type":"assistant","message":{"id":"msg_002","model":"claude-sonnet-4-6","usage":{"input_tokens":100,"cache_creation_input_tokens":50,"cache_read_input_tokens":10,"output_tokens":20}}}"#;
+        let rec = parse_line(line).unwrap();
+        assert_eq!(rec.usage.cache_write_5m, 50);
+        assert_eq!(rec.usage.cache_write_1h, 0);
     }
 
     #[test]
@@ -286,70 +432,151 @@ mod tests {
     }
 
     #[test]
-    fn parse_line_returns_none_for_no_model() {
-        let line = r#"{"type":"assistant","message":{"usage":{"input_tokens":100}}}"#;
+    fn parse_line_returns_none_for_no_message_id() {
+        let line = r#"{"type":"assistant","message":{"model":"claude-sonnet-4-6","usage":{"input_tokens":100}}}"#;
         assert!(parse_line(line).is_none());
     }
 
-    // --- Seam 2: pricing ---
+    #[test]
+    fn parse_line_returns_none_for_no_model() {
+        let line = r#"{"type":"assistant","message":{"id":"msg_x","usage":{"input_tokens":100}}}"#;
+        assert!(parse_line(line).is_none());
+    }
+
+    // --- Seam 2: model matching ---
 
     #[test]
-    fn builtin_prices_sonnet() {
-        let p = builtin_prices("claude-sonnet-4-20250514").unwrap();
-        let u = Usage { input: 1_000_000, cache_creation: 1_000_000, cache_read: 1_000_000, output: 1_000_000 };
-        let cost = p.cost(&u);
-        // $3 + $3.75 + $0.30 + $15 = $22.05
-        assert!((cost - 22.05).abs() < 0.001, "got {cost}");
+    fn model_matches_exact() {
+        assert!(model_matches("claude-opus-5-5", "claude-opus-5-5"));
     }
 
     #[test]
-    fn builtin_prices_opus() {
-        let p = builtin_prices("claude-opus-4-20250514").unwrap();
-        let u = Usage { input: 1_000_000, cache_creation: 1_000_000, cache_read: 1_000_000, output: 1_000_000 };
-        let cost = p.cost(&u);
-        // $15 + $18.75 + $1.50 + $75 = $110.25
-        assert!((cost - 110.25).abs() < 0.001, "got {cost}");
+    fn model_matches_with_date_suffix() {
+        assert!(model_matches("claude-opus-5-5-20260101", "claude-opus-5-5"));
     }
 
     #[test]
-    fn builtin_prices_haiku() {
-        let p = builtin_prices("claude-haiku-3.5-20241022").unwrap();
-        let u = Usage { input: 1_000_000, cache_creation: 1_000_000, cache_read: 1_000_000, output: 1_000_000 };
-        let cost = p.cost(&u);
-        // $0.80 + $1.00 + $0.08 + $4.00 = $5.88
-        assert!((cost - 5.88).abs() < 0.001, "got {cost}");
+    fn model_does_not_match_different_version() {
+        // "claude-opus-5-5" prefix must NOT match "claude-opus-5" model
+        assert!(!model_matches("claude-opus-5", "claude-opus-5-5"));
+    }
+
+    #[test]
+    fn model_does_not_match_across_version_boundary() {
+        // "claude-fable-5-20260101" must NOT match "claude-fable-5-2" prefix
+        assert!(!model_matches("claude-fable-5-20260101", "claude-fable-5-2"));
+        // But it should match "claude-fable-5"
+        assert!(model_matches("claude-fable-5-20260101", "claude-fable-5"));
+    }
+
+    // --- Seam 3: pricing ---
+
+    #[test]
+    fn builtin_prices_sonnet_4_6() {
+        let p = builtin_prices("claude-sonnet-4-6").unwrap();
+        assert!((p.input - 3.0).abs() < 0.001);
+        assert!((p.cache_write_5m - 3.75).abs() < 0.001);
+        assert!((p.cache_write_1h - 6.0).abs() < 0.001);
+        assert!((p.cache_read - 0.30).abs() < 0.001);
+        assert!((p.output - 15.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn builtin_prices_opus_5_5() {
+        let p = builtin_prices("claude-opus-5-5").unwrap();
+        assert!((p.input - 4.0).abs() < 0.001);
+        assert!((p.cache_write_5m - 5.0).abs() < 0.001);
+        assert!((p.cache_write_1h - 8.0).abs() < 0.001);
+        assert!((p.cache_read - 0.20).abs() < 0.001);
+        assert!((p.output - 20.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn builtin_prices_fable_5_2() {
+        let p = builtin_prices("claude-fable-5-2").unwrap();
+        assert!((p.input - 8.0).abs() < 0.001);
+        assert!((p.cache_read - 0.20).abs() < 0.001);
+        assert!((p.output - 40.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn builtin_prices_haiku_5_5() {
+        let p = builtin_prices("claude-haiku-5-5").unwrap();
+        assert!((p.input - 0.10).abs() < 0.001);
+        assert!((p.output - 0.50).abs() < 0.001);
+    }
+
+    #[test]
+    fn builtin_prices_with_date_suffix() {
+        let p = builtin_prices("claude-opus-4-6-20260101").unwrap();
+        assert!((p.input - 5.0).abs() < 0.001);
     }
 
     #[test]
     fn builtin_prices_unknown_returns_none() {
-        assert!(builtin_prices("claude-future-5-20270101").is_none());
+        assert!(builtin_prices("claude-future-7-20270101").is_none());
+    }
+
+    #[test]
+    fn builtin_prices_old_model_is_unpriced() {
+        // Old models like claude-sonnet-4-20250514 (Sonnet 4, not 4.6) must NOT
+        // match claude-sonnet-4-6 pricing. They are unpriced.
+        assert!(builtin_prices("claude-sonnet-4-20250514").is_none());
+        assert!(builtin_prices("claude-opus-4-20250514").is_none());
+        assert!(builtin_prices("claude-haiku-3-5-20241022").is_none());
+    }
+
+    #[test]
+    fn newer_model_does_not_get_older_price() {
+        // A hypothetical claude-sonnet-6 must not match claude-sonnet-5-5
+        assert!(builtin_prices("claude-sonnet-6").is_none());
+        // claude-opus-6 must not match any existing prefix
+        assert!(builtin_prices("claude-opus-6").is_none());
     }
 
     #[test]
     fn price_override_applies_to_all() {
-        let ovr = Prices { input: 10.0, cache_creation: 10.0, cache_read: 10.0, output: 10.0 };
-        let u = Usage { input: 1_000_000, cache_creation: 0, cache_read: 0, output: 0 };
+        let ovr = Prices { input: 10.0, cache_write_5m: 10.0, cache_write_1h: 10.0, cache_read: 10.0, output: 10.0 };
+        let u = Usage { input: 1_000_000, cache_write_5m: 0, cache_write_1h: 0, cache_read: 0, output: 0 };
         assert!((ovr.cost(&u) - 10.0).abs() < 0.001);
     }
 
-    // --- Seam 3: summarize_transcript ---
+    #[test]
+    fn cost_accounts_for_cache_write_ttl() {
+        let p = builtin_prices("claude-sonnet-4-6").unwrap();
+        let u = Usage { input: 0, cache_write_5m: 1_000_000, cache_write_1h: 1_000_000, cache_read: 0, output: 0 };
+        // 1M * 3.75 + 1M * 6.0 = $9.75
+        let cost = p.cost(&u);
+        assert!((cost - 9.75).abs() < 0.001, "got {cost}");
+    }
+
+    // --- Seam 4: summarize_transcript ---
 
     #[test]
     fn summarize_known_model_fixture() {
-        // known_model.jsonl has 2 assistant lines, both claude-sonnet-4-20250514
-        // Line 1: 1000 input, 500 cache_creation, 200 cache_read, 100 output
-        // Line 2: 2000 input, 0 cache_creation, 800 cache_read, 300 output
-        // Total: 3000 input, 500 cache_creation, 1000 cache_read, 400 output
+        // known_model.jsonl has msg_001 (duplicated on 2 lines) and msg_002 (1 line)
+        // msg_001: 1000 input, 300 cw5m + 200 cw1h, 200 cache_read, 100 output
+        // msg_002: 2000 input, 0 cw5m + 0 cw1h, 800 cache_read, 300 output
+        // Total: 3000 input, 300 cw5m + 200 cw1h, 1000 cache_read, 400 output
         let s = summarize_transcript(&fixture("known_model.jsonl"), None);
         let u = &s.total_usage;
         assert_eq!(u.input, 3000);
-        assert_eq!(u.cache_creation, 500);
+        assert_eq!(u.cache_write_5m, 300);
+        assert_eq!(u.cache_write_1h, 200);
         assert_eq!(u.cache_read, 1000);
         assert_eq!(u.output, 400);
         assert!(!s.has_unpriced);
-        // Cost: 3000*3/1e6 + 500*3.75/1e6 + 1000*0.30/1e6 + 400*15/1e6
-        //      = 0.009 + 0.001875 + 0.0003 + 0.006 = 0.017175
-        assert!((s.total_cost - 0.017175).abs() < 0.000001, "got {}", s.total_cost);
+        // Cost: 3000*3/1e6 + 300*3.75/1e6 + 200*6.0/1e6 + 1000*0.30/1e6 + 400*15/1e6
+        //      = 0.009 + 0.001125 + 0.0012 + 0.0003 + 0.006 = 0.017625
+        assert!((s.total_cost - 0.017625).abs() < 0.000001, "got {}", s.total_cost);
+    }
+
+    #[test]
+    fn summarize_deduplicates_by_message_id() {
+        // known_model.jsonl has msg_001 on 2 lines (duplicate). Without dedup,
+        // input would be 4000 (1000+1000+2000); with dedup, 3000 (1000+2000).
+        let s = summarize_transcript(&fixture("known_model.jsonl"), None);
+        assert_eq!(s.total_usage.input, 3000, "must count each message.id once");
     }
 
     #[test]
@@ -362,8 +589,8 @@ mod tests {
 
     #[test]
     fn summarize_malformed_skips_bad_lines() {
-        // malformed.jsonl has 4 lines: garbage, one valid sonnet line, incomplete json, empty usage
-        // Valid line: 1000 input, 0 cache_creation, 0 cache_read, 200 output
+        // malformed.jsonl has 4 lines: garbage, one valid sonnet line, incomplete json, empty message
+        // Valid line (msg_020): 1000 input, 0 cache-write, 0 cache-read, 200 output
         let s = summarize_transcript(&fixture("malformed.jsonl"), None);
         assert_eq!(s.total_usage.input, 1000);
         assert_eq!(s.total_usage.output, 200);
@@ -371,14 +598,14 @@ mod tests {
 
     #[test]
     fn price_override_changes_dollars_not_tokens() {
-        let ovr = Prices { input: 10.0, cache_creation: 10.0, cache_read: 10.0, output: 10.0 };
+        let ovr = Prices { input: 10.0, cache_write_5m: 10.0, cache_write_1h: 10.0, cache_read: 10.0, output: 10.0 };
         let s_default = summarize_transcript(&fixture("known_model.jsonl"), None);
         let s_override = summarize_transcript(&fixture("known_model.jsonl"), Some(&ovr));
         // Tokens identical
         assert_eq!(s_default.total_usage.input, s_override.total_usage.input);
         assert_eq!(s_default.total_usage.output, s_override.total_usage.output);
         // Cost differs
-        // With override: (3000+500+1000+400) * 10 / 1e6 = 4900 * 10 / 1e6 = 0.049
+        // With override: (3000+300+200+1000+400) * 10 / 1e6 = 4900 * 10 / 1e6 = 0.049
         assert!((s_override.total_cost - 0.049).abs() < 0.000001, "got {}", s_override.total_cost);
         assert!((s_default.total_cost - s_override.total_cost).abs() > 0.001);
     }
@@ -386,14 +613,25 @@ mod tests {
     // --- parse_price_override ---
 
     #[test]
-    fn parse_price_override_valid() {
+    fn parse_price_override_4_fields() {
         let p = parse_price_override("3,3.75,0.30,15").unwrap();
         assert!((p.input - 3.0).abs() < 0.001);
+        assert!((p.cache_write_5m - 3.75).abs() < 0.001);
+        assert!((p.cache_write_1h - 3.75).abs() < 0.001); // same for both TTLs
         assert!((p.output - 15.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn parse_price_override_5_fields() {
+        let p = parse_price_override("3,3.75,6.0,0.30,15").unwrap();
+        assert!((p.cache_write_5m - 3.75).abs() < 0.001);
+        assert!((p.cache_write_1h - 6.0).abs() < 0.001);
+        assert!((p.cache_read - 0.30).abs() < 0.001);
     }
 
     #[test]
     fn parse_price_override_wrong_count() {
         assert!(parse_price_override("3,4").is_none());
+        assert!(parse_price_override("1,2,3,4,5,6").is_none());
     }
 }

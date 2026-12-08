@@ -22,14 +22,25 @@ fn run_bill(args: &[&str]) -> (String, String, i32) {
 fn bill_known_model_shows_tokens_and_dollars() {
     let (stdout, _, code) = run_bill(&[fixture("known_model.jsonl").to_str().unwrap()]);
     assert_eq!(code, 0);
-    // Should have token counts: 3000 input, 500 cache-write, 1000 cache-read, 400 output
+    // msg_001 (counted once due to dedup) + msg_002:
+    // 3000 input, 500 total cache-write (300+200 from msg_001), 1000 cache-read, 400 output
     assert!(stdout.contains("3000 input"), "stdout: {stdout}");
     assert!(stdout.contains("500 cache-write"), "stdout: {stdout}");
     assert!(stdout.contains("1000 cache-read"), "stdout: {stdout}");
     assert!(stdout.contains("400 output"), "stdout: {stdout}");
-    // Should have a dollar amount
+    // Should have a dollar amount (sonnet 4.6 pricing with TTL-split cache writes)
     assert!(stdout.contains("$0.017"), "stdout: {stdout}");
-    assert!(stdout.contains("claude-sonnet-4"), "stdout: {stdout}");
+    assert!(stdout.contains("claude-sonnet-4-6"), "stdout: {stdout}");
+}
+
+#[test]
+fn bill_deduplicates_message_ids() {
+    // known_model.jsonl has msg_001 on two lines. Without dedup, input would be 4000.
+    // With dedup, it should be 3000 (msg_001: 1000 + msg_002: 2000).
+    let (stdout, _, _) = run_bill(&[fixture("known_model.jsonl").to_str().unwrap()]);
+    assert!(stdout.contains("3000 input"), "dedup failed, stdout: {stdout}");
+    // 4000 would appear if dedup is broken
+    assert!(!stdout.contains("4000 input"), "dedup not working, stdout: {stdout}");
 }
 
 #[test]
@@ -38,7 +49,7 @@ fn bill_unknown_model_shows_unpriced() {
     assert_eq!(code, 0);
     assert!(stdout.contains("500 input"), "stdout: {stdout}");
     assert!(stdout.contains("(unpriced)"), "stdout: {stdout}");
-    assert!(stdout.contains("claude-future-5"), "stdout: {stdout}");
+    assert!(stdout.contains("claude-future-7"), "stdout: {stdout}");
 }
 
 #[test]
@@ -61,7 +72,7 @@ fn bill_price_override_changes_dollars_not_tokens() {
     assert!(default_out.contains("3000 input"), "default: {default_out}");
     assert!(override_out.contains("3000 input"), "override: {override_out}");
 
-    // Override cost: (3000+500+1000+400) * 10 / 1e6 = 0.049
+    // Override cost: (3000+300+200+1000+400) * 10 / 1e6 = 0.049
     assert!(override_out.contains("$0.0490"), "override: {override_out}");
     // Default cost is different
     assert!(!default_out.contains("$0.0490"), "default should differ: {default_out}");
@@ -74,9 +85,7 @@ fn bill_no_files_prints_error() {
     // but with no files at all, should error
     let (_, stderr2, code2) = run_bill(&[]);
     // No default transcripts in test env, so it hits the "no files" path
-    // This may or may not print the error depending on whether default paths find anything
     assert!(code == 0 || code2 == 1, "code: {code}, code2: {code2}");
-    // At least one should indicate an issue
     let _ = (stderr, stderr2);
 }
 
@@ -84,8 +93,8 @@ fn bill_no_files_prints_error() {
 fn bill_multi_model_shows_both() {
     let (stdout, _, code) = run_bill(&[fixture("multi_model.jsonl").to_str().unwrap()]);
     assert_eq!(code, 0);
-    assert!(stdout.contains("claude-sonnet-4"), "stdout: {stdout}");
-    assert!(stdout.contains("claude-opus-4"), "stdout: {stdout}");
+    assert!(stdout.contains("claude-sonnet-4-6"), "stdout: {stdout}");
+    assert!(stdout.contains("claude-opus-5-5"), "stdout: {stdout}");
 }
 
 #[test]
