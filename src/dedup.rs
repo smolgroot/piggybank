@@ -180,7 +180,7 @@ fn marker(sess: &Session, r: &Run, block: &[&str]) -> Option<String> {
     let text = block.join("\n");
     let h = fnv(text.as_bytes());
     put_blob(h, &text);
-    if get_blob(&id(h))? != text {
+    if !verified(get_blob(&id(h)).as_deref(), &text) {
         return None;
     }
     Some(format!(
@@ -221,6 +221,11 @@ fn elide_runs(sess: &Session, input: &str, run: usize, orig_id: &str) -> String 
     out.join("\n")
 }
 
+/// Verify on hit: the hash only proposes a candidate, the stored bytes decide.
+fn verified(stored: Option<&str>, candidate: &str) -> bool {
+    stored == Some(candidate)
+}
+
 /// Returns Some(new_text) when the output should be replaced, None to leave it alone.
 pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Option<String> {
     // Sub-threshold outputs are left untouched: a marker would cost more than it saves,
@@ -232,10 +237,20 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
     // Hash and store the Original before any cleanup (ADR-0001: Lossless means Original bytes).
     let h = fnv(input.as_bytes());
 
+    // Store the Original for `piggybank show`. A hit must compare against what was
+    // stored earlier, so only a first sight writes.
+    if !sess.full.contains_key(&h) {
+        put_blob(h, input);
+    }
+    // Whole-output and cleanup Markers point at this id: on a mismatch, emit no Marker.
+    if !verified(get_blob(&id(h)).as_deref(), input) {
+        sess.touch();
+        return None;
+    }
+
     // Whole-output dedup matches on Original hash.
     if let Some(e) = sess.full.get(&h) {
         sess.touch();
-        put_blob(h, input);
         let m = format!(
             "[oink#{0}: identical to earlier output of {1}, already in context. Full text: `piggybank show {0}`]",
             id(h),
@@ -244,8 +259,6 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
         return Some(m);
     }
 
-    // Store the Original for `piggybank show`.
-    put_blob(h, input);
     sess.record_full(h, label);
 
     // Read tools: never cleaned or partly elided.
@@ -272,6 +285,13 @@ mod tests {
     }
 
     #[test]
+    fn verify_needs_identical_stored_bytes() {
+        assert!(verified(Some("same\n"), "same\n"));
+        assert!(!verified(Some("same"), "same\n"));
+        assert!(!verified(None, "same\n"), "nothing stored, nothing to point at");
+    }
+
+    #[test]
     fn repeats() {
         let s = "a\nwarn x\nwarn x\nwarn x\nwarn x\nb";
         let out = collapse_repeats(s, "abc123");
@@ -280,19 +300,23 @@ mod tests {
         assert_eq!(collapse_repeats("x\nx\ny", "abc123"), "x\nx\ny");
     }
 
-    /// One home for all tests: PIGGY_HOME is process-wide, so per-test values would race.
-    fn test_home() {
-        static HOME: std::sync::Once = std::sync::Once::new();
-        HOME.call_once(|| {
-            let d = std::env::temp_dir().join(format!("piggy-unit-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&d);
-            std::env::set_var("PIGGY_HOME", &d);
-        });
+    /// PIGGY_HOME is process-wide, so tests that use it hold this lock while they run.
+    fn test_home() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let d = std::env::temp_dir().join(format!(
+            "piggy-unit-{}-{}",
+            std::thread::current().name().unwrap_or("t"),
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::env::set_var("PIGGY_HOME", &d);
+        guard
     }
 
     #[test]
     fn show_returns_original_with_ansi_and_redraws() {
-        test_home();
+        let _h = test_home();
         let mut sess = Session::open("unit").unwrap();
         // Original has ANSI codes and \r redraws
         let original = "\x1b[32mok line 1\x1b[0m\n10%\r50%\r100%\ndone\n".to_string()
@@ -309,7 +333,7 @@ mod tests {
 
     #[test]
     fn read_output_unchanged_first_sight_marker_on_repeat() {
-        test_home();
+        let _h = test_home();
         let mut sess = Session::open("unit-read").unwrap();
         // Read output with ANSI, trailing spaces and repeated lines
         let original = "\x1b[31mline1\x1b[0m\nline2   \nline2   \nline2   \nline3";
