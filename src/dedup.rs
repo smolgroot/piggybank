@@ -156,7 +156,7 @@ impl<'a> RunIndex<'a> {
         for &(src, at) in self.at.get(hashes.first()?)? {
             let theirs = &self.sources[src].1[at..];
             let len = hashes.iter().zip(theirs).take_while(|(a, b)| a == b).count();
-            if best.as_ref().map_or(true, |b| len > b.len) {
+            if best.as_ref().is_none_or(|b| len > b.len) {
                 best = Some(Run { len, src, at });
             }
         }
