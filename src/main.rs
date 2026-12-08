@@ -1,3 +1,4 @@
+mod bill;
 mod dedup;
 mod hook;
 mod init;
@@ -13,6 +14,8 @@ USAGE
                                plain text stdin -> stdout, for any other harness
   piggybank show <id>               print the full text behind a [oink#id] marker
   piggybank stats [--price USD]     savings so far (USD per 1M input tokens, default 3)
+  piggybank bill [FILE...]          real cost from Claude Code transcripts
+                               --price I,CW,CR,O  override per-1M-token prices
   piggybank reset [--hook | --session S | --all]
                                forget what a session has piggybank (after compaction)
   piggybank init [claude|copilot|all|auto] [--project] [--remove]
@@ -111,6 +114,17 @@ fn reset(args: &[String]) -> i32 {
     0
 }
 
+fn bill_cmd(args: &[String]) -> i32 {
+    let price_override = flag(args, "--price").and_then(|s| bill::parse_price_override(&s));
+    let paths: Vec<std::path::PathBuf> = args
+        .iter()
+        .filter(|a| *a != "--price" && !args.iter().position(|x| x == "--price").map(|i| args.get(i + 1) == Some(a)).unwrap_or(false))
+        .map(std::path::PathBuf::from)
+        .collect();
+    let paths = if paths.is_empty() { bill::default_transcript_paths() } else { paths };
+    bill::print_bill(&paths, price_override.as_ref())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cmd = args.first().cloned().unwrap_or_else(|| "help".into());
@@ -123,6 +137,7 @@ fn main() {
         "filter" => filter(rest),
         "show" => show(rest),
         "stats" => stats(rest),
+        "bill" => bill_cmd(rest),
         "reset" => reset(rest),
         "init" => init::run(rest),
         "version" | "--version" | "-V" => {
