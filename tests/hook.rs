@@ -79,6 +79,28 @@ fn partial_run_dedup() {
 }
 
 #[test]
+fn damaged_run_index_never_breaks_the_hook() {
+    let h = tmp("damaged-index");
+    let log = big_log();
+    run(&h, &["hook"], &claude_bash("s", "cargo test", &log));
+    // As after a crash mid-write: every state file but the output index loses its tail.
+    for f in std::fs::read_dir(h.join("sessions").join("s")).unwrap().flatten() {
+        if f.file_name() != "index" {
+            let bytes = std::fs::read(f.path()).unwrap();
+            std::fs::write(f.path(), &bytes[..bytes.len() - 3]).unwrap();
+        }
+    }
+    let rerun = log.replace("case_030 ... ok", "case_030 ... FAILED");
+    let out = run(&h, &["hook"], &claude_bash("s", "cargo test -q", &rerun));
+    if !out.is_empty() {
+        let s = stdout_of(&out);
+        assert!(s.contains("case_030 ... FAILED"), "{s}");
+    }
+    let again = stdout_of(&run(&h, &["hook"], &claude_bash("s", "cargo test", &log)));
+    assert_eq!(run(&h, &["show", marker_id(&again)], ""), log, "still lossless");
+}
+
+#[test]
 fn run_whose_stored_bytes_differ_is_not_elided() {
     let h = tmp("run-tamper");
     let log = big_log();

@@ -9,6 +9,7 @@
 //!      then collapse runs of identical consecutive lines
 
 use crate::store::{fnv, get_blob, id, put_blob, Session};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub struct Config {
@@ -34,7 +35,11 @@ impl Config {
     }
 }
 
-pub fn strip_ansi(s: &str) -> String {
+pub fn strip_ansi(s: &str) -> Cow<'_, str> {
+    // Most output has nothing to strip: don't copy it.
+    if !s.bytes().any(|b| b == b'\x1b' || b == b'\r') {
+        return Cow::Borrowed(s);
+    }
     let mut out = String::with_capacity(s.len());
     let mut it = s.chars().peekable();
     while let Some(c) = it.next() {
@@ -81,12 +86,12 @@ pub fn strip_ansi(s: &str) -> String {
             .collect::<Vec<_>>()
             .join("\n");
     }
-    out
+    Cow::Owned(out)
 }
 
 pub fn collapse_repeats(s: &str, orig_id: &str) -> String {
     let lines: Vec<&str> = s.split('\n').map(|l| l.trim_end()).collect();
-    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut out: Vec<Cow<str>> = Vec::with_capacity(lines.len());
     let mut i = 0;
     while i < lines.len() {
         let mut j = i + 1;
@@ -95,14 +100,14 @@ pub fn collapse_repeats(s: &str, orig_id: &str) -> String {
         }
         let n = j - i;
         if n >= 3 && !lines[i].is_empty() {
-            out.push(lines[i].to_string());
+            out.push(lines[i].into());
             out.push(format!(
                 "[oink#{0}: line above repeated {1} more times. Full text: `piggybank show {0}`]",
                 orig_id,
                 n - 1
-            ));
+            ).into());
         } else {
-            out.extend(lines[i..j].iter().map(|l| l.to_string()));
+            out.extend(lines[i..j].iter().map(|l| Cow::Borrowed(*l)));
         }
         i = j;
     }
@@ -129,18 +134,20 @@ struct Run {
     at: usize,
 }
 
-/// The ordered index of earlier Originals. Hashes only propose where a Run might be.
+/// The ordered index of earlier Originals, rebuilt each call. Only lines the current
+/// output also has are indexed: a Run can start nowhere else. Hashes only propose where a Run might be.
 struct RunIndex<'a> {
     sources: &'a [(u64, Vec<u64>)],
     at: HashMap<u64, Vec<(usize, usize)>>,
 }
 
 impl<'a> RunIndex<'a> {
-    fn new(sources: &'a [(u64, Vec<u64>)]) -> Self {
-        let mut at: HashMap<u64, Vec<(usize, usize)>> = HashMap::new();
+    fn new(sources: &'a [(u64, Vec<u64>)], current: &[u64]) -> Self {
+        let mut at: HashMap<u64, Vec<(usize, usize)>> =
+            current.iter().map(|h| (*h, Vec::new())).collect();
         for (src, (_, hs)) in sources.iter().enumerate() {
             for (pos, h) in hs.iter().enumerate() {
-                let v = at.entry(*h).or_default();
+                let Some(v) = at.get_mut(h) else { continue };
                 if v.len() < MAX_CANDIDATES {
                     v.push((src, pos));
                 }
@@ -171,8 +178,7 @@ fn clean(lines: &[&str], orig_id: &str) -> String {
 
 /// Checks a proposed Run against the stored source Original, stores the elided block for
 /// `piggybank show`, and returns its Marker. None if any stored bytes don't match.
-fn marker(sess: &Session, r: &Run, block: &[&str]) -> Option<String> {
-    let src = sess.lines[r.src].0;
+fn marker(sess: &Session, src: u64, r: &Run, block: &[&str]) -> Option<String> {
     let stored = get_blob(&id(src))?;
     if !stored.split('\n').skip(r.at).take(r.len).eq(block.iter().copied()) {
         return None;
@@ -192,10 +198,9 @@ fn marker(sess: &Session, r: &Run, block: &[&str]) -> Option<String> {
 }
 
 /// Replaces Runs in the Original with Markers and cleans what is left between them.
-fn elide_runs(sess: &Session, input: &str, run: usize, orig_id: &str) -> String {
-    let lines: Vec<&str> = input.split('\n').collect();
-    let hashes = line_hashes(&lines);
-    let index = RunIndex::new(&sess.lines);
+fn elide_runs(sess: &Session, lines: &[&str], hashes: &[u64], run: usize, orig_id: &str) -> String {
+    let sources = sess.lines();
+    let index = RunIndex::new(&sources, hashes);
     let mut out: Vec<String> = Vec::new();
     let (mut kept, mut i) = (0, 0);
     while i < lines.len() {
@@ -203,7 +208,10 @@ fn elide_runs(sess: &Session, input: &str, run: usize, orig_id: &str) -> String 
             .then(|| index.longest(&hashes[i..]))
             .flatten()
             .filter(|r| lines[i..i + r.len].iter().filter(|l| substantive(l)).count() >= run);
-        let found = found.and_then(|r| Some((marker(sess, &r, &lines[i..i + r.len])?, r.len)));
+        let found = found.and_then(|r| {
+            let src = sources[r.src].0;
+            Some((marker(sess, src, &r, &lines[i..i + r.len])?, r.len))
+        });
         let Some((m, len)) = found else {
             i += 1;
             continue;
@@ -261,16 +269,12 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
 
     sess.record_full(h, label);
 
-    // Read tools: never cleaned or partly elided.
-    let out = if cfg.is_read {
-        input.to_string()
-    } else {
-        elide_runs(sess, input, cfg.run, &id(h))
-    };
-
     let lines: Vec<&str> = input.split('\n').collect();
-    sess.record_lines(h, line_hashes(&lines));
-    (out != input).then_some(out)
+    let hashes = line_hashes(&lines);
+    // Read tools: never cleaned or partly elided.
+    let out = (!cfg.is_read).then(|| elide_runs(sess, &lines, &hashes, cfg.run, &id(h)));
+    sess.record_lines(h, &hashes);
+    out.filter(|out| out != input)
 }
 
 #[cfg(test)]
@@ -360,7 +364,8 @@ mod tests {
     fn longest(sources: &[&[String]], current: &[String]) -> Option<(usize, usize, usize)> {
         let hashes = |l: &[String]| line_hashes(&l.iter().map(String::as_str).collect::<Vec<_>>());
         let indexed: Vec<(u64, Vec<u64>)> = sources.iter().map(|s| (0, hashes(s))).collect();
-        let found = RunIndex::new(&indexed).longest(&hashes(current));
+        let current = hashes(current);
+        let found = RunIndex::new(&indexed, &current).longest(&current);
         found.map(|r| (r.src, r.at, r.len))
     }
 

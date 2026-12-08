@@ -1,5 +1,5 @@
 //! On-disk state: per-session index of piggybank outputs and their lines, global blob store, stats log.
-//! Plain text files only, so a crash or a concurrent hook can never corrupt anything important.
+//! Append-only files, so a crash or a concurrent hook can never corrupt anything important.
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
@@ -75,8 +75,6 @@ pub struct Entry {
 pub struct Session {
     dir: PathBuf,
     pub full: HashMap<u64, Entry>,
-    /// Each earlier Original's hash and its line hashes, in order.
-    pub lines: Vec<(u64, Vec<u64>)>,
 }
 
 fn append(path: &PathBuf, text: &str) -> io::Result<()> {
@@ -112,20 +110,25 @@ impl Session {
                 }
             }
         }
-        let hex = |h: &str| u64::from_str_radix(h, 16).ok();
+        Ok(Session { dir, full })
+    }
+
+    /// Each earlier Original's hash and its line hashes, in order. Read only when a call
+    /// looks for Runs, so a Whole-output dedup never pays for it.
+    ///
+    /// Records are binary: source hash, line count, line hashes, all little-endian u64.
+    /// A damaged file can only lose or misplace candidates, which verify-on-hit rejects.
+    pub fn lines(&self) -> Vec<(u64, Vec<u64>)> {
+        let bytes = fs::read(self.dir.join("runs")).unwrap_or_default();
+        let mut words = bytes
+            .chunks_exact(8)
+            .map(|c| u64::from_le_bytes(c.try_into().unwrap_or_default()));
         let mut lines = Vec::new();
-        if let Ok(ls) = fs::read_to_string(dir.join("lines")) {
-            for l in ls.lines() {
-                if let Some((src, hs)) = l.split_once('\t') {
-                    // An unreadable entry becomes 0 so later lines keep their positions.
-                    let hs = hs.split(' ').map(|h| hex(h).unwrap_or(0)).collect();
-                    if let Some(src) = hex(src) {
-                        lines.push((src, hs));
-                    }
-                }
-            }
+        while let (Some(src), Some(n)) = (words.next(), words.next()) {
+            let n = usize::try_from(n).unwrap_or(usize::MAX);
+            lines.push((src, words.by_ref().take(n).collect()));
         }
-        Ok(Session { dir, full, lines })
+        lines
     }
 
     pub fn record_full(&mut self, h: u64, label: &str) {
@@ -145,10 +148,14 @@ impl Session {
         }
     }
 
-    pub fn record_lines(&mut self, src: u64, hs: Vec<u64>) {
-        let joined: Vec<String> = hs.iter().map(|h| format!("{h:x}")).collect();
-        let _ = append(&self.dir.join("lines"), &format!("{src:016x}\t{}\n", joined.join(" ")));
-        self.lines.push((src, hs));
+    pub fn record_lines(&self, src: u64, hs: &[u64]) {
+        let mut rec = Vec::with_capacity((hs.len() + 2) * 8);
+        for w in [src, hs.len() as u64].iter().chain(hs) {
+            rec.extend_from_slice(&w.to_le_bytes());
+        }
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(self.dir.join("runs")) {
+            let _ = f.write_all(&rec);
+        }
     }
 }
 

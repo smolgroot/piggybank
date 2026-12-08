@@ -109,15 +109,15 @@ fn inner() {
         return;
     }
     let Ok(v) = serde_json::from_str::<Value>(&raw) else { return };
-    if let Some(out) = handle(&v) {
+    if let Some(out) = handle(v) {
         println!("{out}");
     }
 }
 
 /// Pure-ish entry point (state on disk), used by tests.
-pub fn handle(v: &Value) -> Option<Value> {
+pub fn handle(v: Value) -> Option<Value> {
     if v.get("toolResult").is_some() {
-        copilot(v)
+        copilot(&v)
     } else if v.get("tool_response").is_some() {
         claude_style(v)
     } else {
@@ -126,14 +126,15 @@ pub fn handle(v: &Value) -> Option<Value> {
 }
 
 /// Claude Code PostToolUse, and the VS Code-compatible PascalCase format Copilot also accepts.
-fn claude_style(v: &Value) -> Option<Value> {
+fn claude_style(mut v: Value) -> Option<Value> {
+    // Moved out, not cloned: it can be megabytes.
+    let mut resp = v.get_mut("tool_response")?.take();
     let tool = v.get("tool_name")?.as_str()?;
     if skip_tool(tool) {
         return None;
     }
     let sid = v.get("session_id").and_then(Value::as_str).unwrap_or("default");
     let key = session_key(sid, v.get("agent_id").and_then(Value::as_str));
-    let mut resp = v.get("tool_response")?.clone();
     let mut cx = Ctx {
         sess: Session::open(&key).ok()?,
         tool,

@@ -10,3 +10,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo clippy --release -- -D warnings
       - run: cargo test --release
+  speed:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: hyperfine@1.20.0
+      - run: cargo build --release
+      - run: python3 bench/speed.py target/release/piggybank
