@@ -95,6 +95,125 @@ fn reset_forgets_session() {
 }
 
 #[test]
+fn show_returns_original_with_ansi_and_redraws() {
+    let h = tmp("show-orig");
+    // Input with ANSI codes and \r progress-bar redraws
+    let raw = format!(
+        "\x1b[32mCompiling\x1b[0m foo v0.1.0\n10%\r50%\r100%\n{}",
+        big_log()
+    );
+    // First sight: cleanup strips ANSI and resolves \r, so hook returns cleaned output
+    let first_raw = run(&h, &["hook"], &claude_bash("s1", "cargo test", &raw));
+    let first: Value = serde_json::from_str(&first_raw).unwrap();
+    let first_stdout = first["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
+    assert!(!first_stdout.contains("\x1b["), "ANSI should be stripped on first sight");
+    assert!(!first_stdout.contains("10%"), "progress redraws should be resolved on first sight");
+    // Second sight: whole-output Marker
+    let out: Value = serde_json::from_str(&run(&h, &["hook"], &claude_bash("s1", "cargo test", &raw))).unwrap();
+    let stdout = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
+    assert!(stdout.starts_with("[oink#"), "must be a Marker: {stdout}");
+    let id = stdout[6..16].to_string();
+    // show must return the ORIGINAL bytes, including ANSI and \r
+    let shown = run(&h, &["show", &id], "");
+    assert_eq!(shown, raw, "show must return Original byte for byte, including ANSI and \\r");
+    assert!(shown.contains("\x1b[32m"), "Original must contain ANSI codes");
+    assert!(shown.contains("\r"), "Original must contain \\r redraws");
+}
+
+fn claude_read(sid: &str, path: &str, content: &str) -> String {
+    json!({
+        "session_id": sid, "hook_event_name": "PostToolUse", "tool_name": "Read",
+        "tool_input": {"file_path": path},
+        "tool_response": {"file": {"content": content}},
+        "tool_use_id": "toolu_2"
+    })
+    .to_string()
+}
+
+#[test]
+fn read_output_passthrough_then_marker() {
+    let h = tmp("read-pass");
+    // Read output with ANSI codes, trailing spaces, and repeated lines
+    let content = "\x1b[31mline1\x1b[0m\nline2   \nline2   \nline2   \nline3\n".to_string()
+        + &(0..60).map(|i| format!("code line {i}")).collect::<Vec<_>>().join("\n");
+    // First sight: passes through UNCHANGED (no cleanup for Read tools)
+    let first = run(&h, &["hook"], &claude_read("s1", "/foo.rs", &content));
+    assert_eq!(first, "", "Read output must not be modified on first sight");
+    // Second sight: becomes whole-output Marker
+    let second_raw = run(&h, &["hook"], &claude_read("s1", "/foo.rs", &content));
+    let second: Value = serde_json::from_str(&second_raw).unwrap();
+    let out_content = second["hookSpecificOutput"]["updatedToolOutput"]["file"]["content"].as_str().unwrap();
+    assert!(out_content.starts_with("[oink#"), "Read repeat must become a Marker: {out_content}");
+    // Extract id and verify show returns Original
+    let id = out_content[6..16].to_string();
+    let shown = run(&h, &["show", &id], "");
+    assert_eq!(shown, content, "show must return Original Read content byte for byte");
+    assert!(shown.contains("\x1b[31m"), "Original must preserve ANSI");
+    assert!(shown.contains("line2   \nline2   \nline2   "), "Original must preserve repeated lines and trailing spaces");
+}
+
+#[test]
+fn cleanup_marker_show_resolves_to_original() {
+    let h = tmp("cleanup-show");
+    let log = big_log();
+    // First sight: stores the lines
+    run(&h, &["hook"], &claude_bash("s1", "cargo test", &log));
+    // Second input has ANSI and overlapping lines -> Run marker
+    let second = format!("\x1b[32mCompiling\x1b[0m foo v0.1.0\n{log}\ntest result: ok. 60 passed");
+    let out: Value = serde_json::from_str(&run(&h, &["hook"], &claude_bash("s1", "cargo test", &second))).unwrap();
+    let s = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
+    assert!(s.contains("[oink#"), "must have a cleanup Marker: {s}");
+    // Extract the id from the Run marker
+    let id_start = s.find("[oink#").unwrap() + 6;
+    let id_end = s[id_start..].find(':').unwrap() + id_start;
+    let marker_id = &s[id_start..id_end];
+    // show must resolve to the whole Original (with ANSI)
+    let shown = run(&h, &["show", marker_id], "");
+    assert_eq!(shown, second, "show must return the whole Original for cleanup markers");
+    assert!(shown.contains("\x1b[32m"), "Original must include ANSI codes");
+}
+
+#[test]
+fn sub_threshold_output_left_untouched() {
+    let h = tmp("sub-thresh");
+    // Short output with ANSI codes - under 256 bytes even with ANSI
+    let short = "\x1b[32mok\x1b[0m: 3 tests passed";
+    let out = run(&h, &["hook"], &claude_bash("s1", "cargo test", short));
+    // Sub-threshold output must be left untouched (no cleanup at all)
+    assert_eq!(out, "", "sub-threshold output must not be modified");
+}
+
+#[test]
+fn repeat_collapse_marker_carries_id() {
+    let h = tmp("repeat-id");
+    // Input large enough to pass min_bytes, with repeated lines that trigger collapse_repeats
+    let repeated = "warn: unused variable `x`";
+    let input = format!(
+        "Compiling foo v0.1.0\n{}\n{}\ntest result: ok",
+        // 60 repetitions to make it large and trigger the repeat collapse
+        (0..60).map(|_| repeated).collect::<Vec<_>>().join("\n"),
+        (0..10).map(|i| format!("test case_{i:03} ... ok")).collect::<Vec<_>>().join("\n"),
+    );
+    let out_raw = run(&h, &["hook"], &claude_bash("s1", "cargo test", &input));
+    // The hook should return a modified output with the collapse marker
+    let out: Value = serde_json::from_str(&out_raw).unwrap();
+    let stdout = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
+    // The repeat collapse marker must have the [oink#id: ...] form
+    assert!(
+        stdout.contains("[oink#") && stdout.contains("repeated"),
+        "repeat collapse marker must carry an id: {stdout}"
+    );
+    // Extract the id
+    let marker_pos = stdout.find("[oink#").unwrap();
+    let id_start = marker_pos + 6;
+    let id_end = stdout[id_start..].find(':').unwrap() + id_start;
+    let marker_id = &stdout[id_start..id_end];
+    // show must resolve to the whole Original
+    let shown = run(&h, &["show", marker_id], "");
+    assert_eq!(shown, input, "show must return the whole Original for repeat collapse markers");
+}
+
+#[test]
 fn idle_gap_forgets_session() {
     let h = tmp("idle");
     let log = big_log();
