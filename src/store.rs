@@ -41,16 +41,30 @@ pub fn id(h: u64) -> String {
     format!("{:010x}", h >> 24)
 }
 
+/// An id made safe for a file name. If anything had to be dropped, a hash of the whole id
+/// is appended after a '~' (never kept from input), so distinct ids stay distinct.
 pub fn sanitize(session: &str) -> String {
+    if session.is_empty() {
+        return "default".into();
+    }
     let s: String = session
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .take(80)
         .collect();
-    if s.is_empty() {
-        "default".into()
-    } else {
+    if s == session {
         s
+    } else {
+        format!("{}~{:016x}", &s[..s.len().min(63)], fnv(session.as_bytes()))
+    }
+}
+
+/// The key of a Session: the session_id, plus the agent_id for a subagent.
+/// `sanitize` never emits '.', so the separator is unambiguous.
+pub fn session_key(session: &str, agent: Option<&str>) -> String {
+    match agent {
+        Some(a) if !a.is_empty() => format!("{}.{}", sanitize(session), sanitize(a)),
+        _ => sanitize(session),
     }
 }
 
@@ -70,8 +84,9 @@ fn append(path: &PathBuf, text: &str) -> io::Result<()> {
 }
 
 impl Session {
-    pub fn open(session: &str) -> io::Result<Self> {
-        let dir = root().join("sessions").join(sanitize(session));
+    /// `key` comes from `session_key`.
+    pub fn open(key: &str) -> io::Result<Self> {
+        let dir = root().join("sessions").join(key);
         // After an idle gap the agent may have cleared old tool results on its own
         // (Claude Code's time-based microcompact). Forget them too, so a marker never
         // claims something is "already in context" when it is not.
@@ -151,19 +166,18 @@ pub fn get_blob(id: &str) -> Option<String> {
     fs::read_to_string(root().join("blobs").join(format!("{id}.txt"))).ok()
 }
 
-/// One stats.tsv line. The session key stays in column 2 (`bill` reads it); `tool_use_id`
+/// One stats.tsv line. The Session key (already safe, from `session_key`) stays in column 2 (`bill` reads it); `tool_use_id`
 /// is last and empty when the event has none.
-fn log_record(ts: u64, session: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) -> String {
+fn log_record(ts: u64, key: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) -> String {
     let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
     format!(
-        "{ts}\t{}\t{}\t{before}\t{after}\t{}\n",
-        sanitize(session),
+        "{ts}\t{key}\t{}\t{before}\t{after}\t{}\n",
         clean(tool),
         clean(tool_use_id)
     )
 }
 
-pub fn log_stat(session: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) {
+pub fn log_stat(key: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) {
     let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
@@ -171,12 +185,22 @@ pub fn log_stat(session: &str, tool: &str, tool_use_id: &str, before: usize, aft
     let _ = fs::create_dir_all(root());
     let _ = append(
         &root().join("stats.tsv"),
-        &log_record(ts, session, tool, tool_use_id, before, after),
+        &log_record(ts, key, tool, tool_use_id, before, after),
     );
 }
 
+/// Forget the main Session and all of its subagent Sessions.
 pub fn reset_session(session: &str) {
-    let _ = fs::remove_dir_all(root().join("sessions").join(sanitize(session)));
+    let main = sanitize(session);
+    let subagents = format!("{main}.");
+    let Ok(entries) = fs::read_dir(root().join("sessions")) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if *name == *main || name.starts_with(&subagents) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 pub fn reset_all() {
@@ -191,9 +215,29 @@ mod tests {
     #[test]
     fn log_record_format() {
         assert_eq!(
-            log_record(1700000000, "s/1", "Ba\tsh", "toolu_\n1", 10, 4),
-            "1700000000\ts1\tBash\t10\t4\ttoolu_1\n"
+            log_record(1700000000, "s1.a1", "Ba\tsh", "toolu_\n1", 10, 4),
+            "1700000000\ts1.a1\tBash\t10\t4\ttoolu_1\n"
         );
         assert_eq!(log_record(0, "s", "bash", "", 3, 3), "0\ts\tbash\t3\t3\t\n");
+    }
+
+    #[test]
+    fn session_key_is_session_id_plus_agent_id() {
+        assert_eq!(session_key("s-1_a", None), "s-1_a");
+        assert_eq!(session_key("s1", Some("")), "s1");
+        assert_eq!(session_key("s1", Some("a1")), "s1.a1");
+        assert_eq!(session_key("", None), "default");
+    }
+
+    #[test]
+    fn session_key_never_merges_distinct_ids() {
+        let long = "x".repeat(80);
+        let (a, b) = (format!("{long}a"), format!("{long}b"));
+        assert_ne!(session_key(&a, None), session_key(&b, None), "truncated session_id");
+        assert_ne!(session_key(&a, None), session_key(&long, None), "truncated vs exactly 80");
+        assert_ne!(session_key("s", Some(&a)), session_key("s", Some(&b)), "truncated agent_id");
+        assert_ne!(session_key("a.b", None), session_key("ab", None), "dropped characters");
+        assert_ne!(session_key("a.b", None), session_key("a", Some("b")), "separator in the id");
+        assert_ne!(session_key("!", None), session_key("default", None), "nothing left");
     }
 }

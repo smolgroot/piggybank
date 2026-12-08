@@ -7,7 +7,7 @@
 //!   3. whole-output dedup: identical to an earlier output this session -> one-line marker
 //!   4. run dedup: >= N consecutive lines all piggybank earlier this session -> one-line marker
 
-use crate::store::{fnv, id, put_blob, Session};
+use crate::store::{fnv, get_blob, id, put_blob, Session};
 
 pub struct Config {
     pub min_bytes: usize,
@@ -152,6 +152,11 @@ fn elide_runs(sess: &Session, text: &str, run: usize, orig_id: &str) -> String {
     out.join("\n")
 }
 
+/// Verify on hit: the hash only proposes a candidate, the stored bytes decide.
+fn verified(stored: Option<&str>, candidate: &str) -> bool {
+    stored == Some(candidate)
+}
+
 /// Returns Some(new_text) when the output should be replaced, None to leave it alone.
 pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Option<String> {
     // Sub-threshold outputs are left untouched: a marker would cost more than it saves,
@@ -171,10 +176,20 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
         collapse_repeats(&strip_ansi(input), &id(h))
     };
 
+    // Store the Original for `piggybank show`. A hit must compare against what was
+    // stored earlier, so only a first sight writes.
+    if !sess.full.contains_key(&h) {
+        put_blob(h, input);
+    }
+    // Every Marker below points at this id: on a mismatch, emit none of them.
+    if !verified(get_blob(&id(h)).as_deref(), input) {
+        sess.touch();
+        return None;
+    }
+
     // Whole-output dedup matches on Original hash.
     if let Some(e) = sess.full.get(&h) {
         sess.touch();
-        put_blob(h, input);
         let m = format!(
             "[oink#{0}: identical to earlier output of {1}, already in context. Full text: `piggybank show {0}`]",
             id(h),
@@ -183,8 +198,6 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
         return Some(m);
     }
 
-    // Store the Original for `piggybank show`.
-    put_blob(h, input);
     sess.record_full(h, label);
 
     let out = if cfg.is_read {
@@ -210,6 +223,13 @@ mod tests {
     }
 
     #[test]
+    fn verify_needs_identical_stored_bytes() {
+        assert!(verified(Some("same\n"), "same\n"));
+        assert!(!verified(Some("same"), "same\n"));
+        assert!(!verified(None, "same\n"), "nothing stored, nothing to point at");
+    }
+
+    #[test]
     fn repeats() {
         let s = "a\nwarn x\nwarn x\nwarn x\nwarn x\nb";
         let out = collapse_repeats(s, "abc123");
@@ -218,7 +238,10 @@ mod tests {
         assert_eq!(collapse_repeats("x\nx\ny", "abc123"), "x\nx\ny");
     }
 
-    fn test_home() -> std::path::PathBuf {
+    /// PIGGY_HOME is process-wide, so tests that use it hold this lock while they run.
+    fn test_home() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let d = std::env::temp_dir().join(format!(
             "piggy-unit-{}-{}",
             std::thread::current().name().unwrap_or("t"),
@@ -226,7 +249,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&d);
         std::env::set_var("PIGGY_HOME", &d);
-        d
+        guard
     }
 
     #[test]

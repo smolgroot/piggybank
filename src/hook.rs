@@ -3,7 +3,7 @@
 //! must never break the agent (fail open).
 
 use crate::dedup::{process, Config};
-use crate::store::{log_stat, Session};
+use crate::store::{log_stat, session_key, Session};
 use serde_json::{json, Value};
 use std::io::Read;
 
@@ -131,9 +131,10 @@ pub fn handle(v: &Value) -> Option<Value> {
 fn claude_style(v: &Value) -> Option<Value> {
     let tool = v.get("tool_name")?.as_str()?;
     let sid = v.get("session_id").and_then(Value::as_str).unwrap_or("default");
+    let key = session_key(sid, v.get("agent_id").and_then(Value::as_str));
     let mut resp = v.get("tool_response").cloned().unwrap_or(Value::Null);
     let mut cx = Ctx {
-        sess: (!skip_tool(tool)).then(|| Session::open(sid).ok()).flatten(),
+        sess: (!skip_tool(tool)).then(|| Session::open(&key).ok()).flatten(),
         tool,
         label: label(tool, v.get("tool_input").unwrap_or(&Value::Null)),
         before: 0,
@@ -141,7 +142,7 @@ fn claude_style(v: &Value) -> Option<Value> {
     };
     let changed = cx.walk(&mut resp, 0);
     let id = v.get("tool_use_id").and_then(Value::as_str).unwrap_or("");
-    log_stat(sid, tool, id, cx.before, cx.after);
+    log_stat(&key, tool, id, cx.before, cx.after);
     if !changed {
         return None;
     }
@@ -163,16 +164,17 @@ fn copilot(v: &Value) -> Option<Value> {
     let res = v.get("toolResult")?;
     let success = res.get("resultType").and_then(Value::as_str) == Some("success");
     let sid = v.get("sessionId").and_then(Value::as_str).unwrap_or("default");
+    let key = session_key(sid, None);
     let mut text = res.get("textResultForLlm").and_then(Value::as_str).unwrap_or("").to_string();
     let mut cx = Ctx {
-        sess: (success && !skip_tool(tool)).then(|| Session::open(sid).ok()).flatten(),
+        sess: (success && !skip_tool(tool)).then(|| Session::open(&key).ok()).flatten(),
         tool,
         label: label(tool, v.get("toolArgs").unwrap_or(&Value::Null)),
         before: 0,
         after: 0,
     };
     let changed = cx.text(&mut text);
-    log_stat(sid, tool, "", cx.before, cx.after);
+    log_stat(&key, tool, "", cx.before, cx.after);
     if !changed {
         return None;
     }
