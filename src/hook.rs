@@ -3,7 +3,7 @@
 //! must never break the agent (fail open).
 
 use crate::dedup::{process, Config};
-use crate::store::{log_stat, Session};
+use crate::store::{log_stat, session_key, Session};
 use serde_json::{json, Value};
 use std::io::Read;
 
@@ -132,16 +132,17 @@ fn claude_style(v: &Value) -> Option<Value> {
         return None;
     }
     let sid = v.get("session_id").and_then(Value::as_str).unwrap_or("default");
+    let key = session_key(sid, v.get("agent_id").and_then(Value::as_str));
     let mut resp = v.get("tool_response")?.clone();
     let mut cx = Ctx {
-        sess: Session::open(sid).ok()?,
+        sess: Session::open(&key).ok()?,
         tool,
         label: label(tool, v.get("tool_input").unwrap_or(&Value::Null)),
         before: 0,
         after: 0,
     };
     let changed = cx.walk(&mut resp, 0);
-    log_stat(sid, tool, cx.before, cx.after);
+    log_stat(&key,tool, cx.before, cx.after);
     if !changed {
         return None;
     }
@@ -168,16 +169,17 @@ fn copilot(v: &Value) -> Option<Value> {
         return None;
     }
     let sid = v.get("sessionId").and_then(Value::as_str).unwrap_or("default");
+    let key = session_key(sid, None);
     let mut text = res.get("textResultForLlm")?.as_str()?.to_string();
     let mut cx = Ctx {
-        sess: Session::open(sid).ok()?,
+        sess: Session::open(&key).ok()?,
         tool,
         label: label(tool, v.get("toolArgs").unwrap_or(&Value::Null)),
         before: 0,
         after: 0,
     };
     let changed = cx.text(&mut text);
-    log_stat(sid, tool, cx.before, cx.after);
+    log_stat(&key,tool, cx.before, cx.after);
     if !changed {
         return None;
     }
