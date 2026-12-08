@@ -3,7 +3,7 @@
 **Stop paying twice for the same tool output.**
 
 Agents re-run `cargo test`, re-read the same file and re-grep the same tree. Each copy goes
-back into the context and gets billed again on **every later turn**. `piggybank` is a ~600 KB Rust
+back into the context and gets billed again on **every later turn**. `piggybank` is a ~650 KB Rust
 binary that sits on the PostToolUse hook and swaps a repeat for a one-line pointer:
 
 ```
