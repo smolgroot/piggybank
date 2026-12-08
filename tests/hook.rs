@@ -50,15 +50,65 @@ fn claude_exact_dedup_keeps_shape_and_is_recoverable() {
     assert_eq!(run(&h, &["hook"], &claude_bash("s2", "cargo test", &log)), "");
 }
 
+fn stdout_of(raw: &str) -> String {
+    let v: Value = serde_json::from_str(raw).unwrap();
+    v["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap().to_string()
+}
+
+fn marker_id(s: &str) -> &str {
+    let rest = &s[s.find("[oink#").unwrap() + 6..];
+    &rest[..rest.find(':').unwrap()]
+}
+
 #[test]
 fn partial_run_dedup() {
     let h = tmp("partial");
     let log = big_log();
     run(&h, &["hook"], &claude_bash("s", "cargo test", &log));
-    let rerun = format!("Compiling foo v0.1.0\n{log}\ntest result: ok. 60 passed");
-    let out: Value = serde_json::from_str(&run(&h, &["hook"], &claude_bash("s", "cargo test", &rerun))).unwrap();
-    let s = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
-    assert!(s.starts_with("Compiling foo") && s.contains("60 lines identical") && s.ends_with("60 passed"), "{s}");
+    // A rerun with one new failure in the middle.
+    let rerun = log.replace("case_030 ... ok", "case_030 ... FAILED");
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "cargo test -q", &rerun)));
+    let lines: Vec<&str> = s.split('\n').collect();
+    assert_eq!(lines.len(), 3, "{s}");
+    assert!(lines[0].contains("30 lines identical to earlier output of Bash `cargo test`,"), "{s}");
+    assert_eq!(lines[1], "test module::case_030 ... FAILED");
+    assert!(lines[2].contains("29 lines identical to earlier output of Bash `cargo test`,"), "{s}");
+    let all: Vec<&str> = log.split('\n').collect();
+    assert_eq!(run(&h, &["show", marker_id(lines[0])], ""), all[..30].join("\n"));
+    assert_eq!(run(&h, &["show", marker_id(lines[2])], ""), all[31..].join("\n"));
+}
+
+#[test]
+fn run_whose_stored_bytes_differ_is_not_elided() {
+    let h = tmp("run-tamper");
+    let log = big_log();
+    run(&h, &["hook"], &claude_bash("s", "cargo test", &log));
+    // Same hashes in the index, different bytes in the blob.
+    let blob = std::fs::read_dir(h.join("blobs")).unwrap().next().unwrap().unwrap().path();
+    std::fs::write(&blob, log.replace("module", "MODULE")).unwrap();
+    let rerun = format!("{log}\ntest result: ok. 60 passed");
+    assert_eq!(run(&h, &["hook"], &claude_bash("s", "cargo test", &rerun)), "");
+}
+
+fn numbered(prefix: &str, n: std::ops::Range<usize>) -> String {
+    n.map(|i| format!("{prefix} module::case_{i:03} ... ok")).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn lines_from_different_outputs_are_not_elided() {
+    let h = tmp("run-mixed");
+    let (a, b) = (numbered("alpha", 0..7), numbered("bravo", 0..7));
+    run(&h, &["hook"], &claude_bash("s", "a", &format!("{a}\n{}", numbered("pad-a", 0..4))));
+    run(&h, &["hook"], &claude_bash("s", "b", &format!("{b}\n{}", numbered("pad-b", 0..4))));
+    assert_eq!(run(&h, &["hook"], &claude_bash("s", "c", &format!("{a}\n{b}"))), "");
+}
+
+#[test]
+fn lines_in_a_different_order_are_not_elided() {
+    let h = tmp("run-order");
+    run(&h, &["hook"], &claude_bash("s", "a", &big_log()));
+    let reversed = big_log().lines().rev().collect::<Vec<_>>().join("\n");
+    assert_eq!(run(&h, &["hook"], &claude_bash("s", "b", &reversed)), "");
 }
 
 #[test]
@@ -196,24 +246,20 @@ fn read_output_passthrough_then_marker() {
 }
 
 #[test]
-fn cleanup_marker_show_resolves_to_original() {
-    let h = tmp("cleanup-show");
-    let log = big_log();
-    // First sight: stores the lines
-    run(&h, &["hook"], &claude_bash("s1", "cargo test", &log));
-    // Second input has ANSI and overlapping lines -> Run marker
-    let second = format!("\x1b[32mCompiling\x1b[0m foo v0.1.0\n{log}\ntest result: ok. 60 passed");
-    let out: Value = serde_json::from_str(&run(&h, &["hook"], &claude_bash("s1", "cargo test", &second))).unwrap();
-    let s = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
-    assert!(s.contains("[oink#"), "must have a cleanup Marker: {s}");
-    // Extract the id from the Run marker
-    let id_start = s.find("[oink#").unwrap() + 6;
-    let id_end = s[id_start..].find(':').unwrap() + id_start;
-    let marker_id = &s[id_start..id_end];
-    // show must resolve to the whole Original (with ANSI)
-    let shown = run(&h, &["show", marker_id], "");
-    assert_eq!(shown, second, "show must return the whole Original for cleanup markers");
-    assert!(shown.contains("\x1b[32m"), "Original must include ANSI codes");
+fn run_marker_show_returns_the_exact_block() {
+    let h = tmp("run-show");
+    // ANSI, trailing spaces, a blank line and repeats: all things cleanup would remove.
+    let block = (0..10)
+        .map(|i| format!("\x1b[32mtest\x1b[0m case_{i:03} ... ok   "))
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n\nwarn: unused\nwarn: unused\nwarn: unused";
+    let first = format!("first run header\n{block}\nfirst run footer");
+    run(&h, &["hook"], &claude_bash("s", "cargo test", &first));
+    let second = format!("second header\n{block}\nsecond footer");
+    let s = stdout_of(&run(&h, &["hook"], &claude_bash("s", "cargo test", &second)));
+    assert!(s.starts_with("second header\n[oink#") && s.ends_with("\nsecond footer"), "{s}");
+    assert_eq!(run(&h, &["show", marker_id(&s)], ""), block);
 }
 
 #[test]

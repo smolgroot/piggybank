@@ -1,7 +1,7 @@
-//! On-disk state: per-session index of piggybank outputs and lines, global blob store, stats log.
+//! On-disk state: per-session index of piggybank outputs and their lines, global blob store, stats log.
 //! Plain text files only, so a crash or a concurrent hook can never corrupt anything important.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -75,7 +75,8 @@ pub struct Entry {
 pub struct Session {
     dir: PathBuf,
     pub full: HashMap<u64, Entry>,
-    pub lines: HashSet<u64>,
+    /// Each earlier Original's hash and its line hashes, in order.
+    pub lines: Vec<(u64, Vec<u64>)>,
 }
 
 fn append(path: &PathBuf, text: &str) -> io::Result<()> {
@@ -111,11 +112,16 @@ impl Session {
                 }
             }
         }
-        let mut lines = HashSet::new();
+        let hex = |h: &str| u64::from_str_radix(h, 16).ok();
+        let mut lines = Vec::new();
         if let Ok(ls) = fs::read_to_string(dir.join("lines")) {
             for l in ls.lines() {
-                if let Ok(h) = u64::from_str_radix(l, 16) {
-                    lines.insert(h);
+                if let Some((src, hs)) = l.split_once('\t') {
+                    // An unreadable entry becomes 0 so later lines keep their positions.
+                    let hs = hs.split(' ').map(|h| hex(h).unwrap_or(0)).collect();
+                    if let Some(src) = hex(src) {
+                        lines.push((src, hs));
+                    }
                 }
             }
         }
@@ -139,16 +145,10 @@ impl Session {
         }
     }
 
-    pub fn record_lines(&mut self, hs: &[u64]) {
-        let mut buf = String::new();
-        for h in hs {
-            if self.lines.insert(*h) {
-                buf.push_str(&format!("{h:016x}\n"));
-            }
-        }
-        if !buf.is_empty() {
-            let _ = append(&self.dir.join("lines"), &buf);
-        }
+    pub fn record_lines(&mut self, src: u64, hs: Vec<u64>) {
+        let joined: Vec<String> = hs.iter().map(|h| format!("{h:x}")).collect();
+        let _ = append(&self.dir.join("lines"), &format!("{src:016x}\t{}\n", joined.join(" ")));
+        self.lines.push((src, hs));
     }
 }
 
