@@ -1,7 +1,7 @@
 # piggybank TODO
 
 Rule for everything below: stay a hook. No proxy, no LLM calls, no command rewriting,
-no persona. Lossless, or recoverable with `piggybank show`. p99 < 2 ms.
+no persona. Lossless, or recoverable with `piggybank show`. p99 < 2 ms is the target, not yet a guarantee (#10).
 
 Where the money goes on a cached agent session (relative to the base input price):
 new input 1.0x, cache write 1.25x, cache read 0.1x, output roughly 5x (and often more
@@ -9,11 +9,11 @@ than half the bill). A hook mostly cuts cache writes and later cache reads, and 
 never add turns, because every extra turn re-reads the whole context and writes more output.
 
 ## P0: prove it on the bill
-- [ ] `piggybank bill`: read Claude Code transcripts (`transcript_path`, JSONL `usage`:
+- [x] `piggybank bill`: read Claude Code transcripts (`transcript_path`, JSONL `usage`:
       input, cache_creation, cache_read, output) and report real cost per session, not bytes/4
 - [ ] `piggybank ab`: switch the hook on and off per session, compare paired cost and turns,
       print the median delta with a confidence interval. Refuse to claim a saving below noise
-- [ ] Log hook fires and misses (audit), so "saved nothing" and "never ran" can be told apart
+- [x] Log hook fires and misses (audit), so "saved nothing" and "never ran" can be told apart
 - [ ] Publish one paired benchmark (SkillsBench or Terminal-Bench style) before marketing numbers
 
 ## P1: bigger savings, still lossless
@@ -41,10 +41,10 @@ never add turns, because every extra turn re-reads the whole context and writes 
 ## Perf: sub-2 ms p99
 - [ ] Don't write blobs on first sight; write them only when a marker is emitted (the text is in hand then)
 - [ ] One append-only binary state file per session (u64 hashes), not text files of hex
-- [ ] `opt-level = 3` instead of `"z"` if the size cost is small
+- [x] `opt-level = 3` instead of `"z"` if the size cost is small
 
 ## Hashing and safety
-- [ ] **Verify bytes on every hit.** Before emitting a whole-output marker, compare the text with the
+- [x] **Verify bytes on every hit.** Before emitting a whole-output marker, compare the text with the
       stored original; no match means no marker. The hash then only proposes, so a crafted collision
       (e.g. a malicious web page hashing like an earlier `git status`) can never hide content
 - [ ] **xxh3-64 with a random per-install seed** for line and output hashes (replaces FNV):
@@ -52,7 +52,8 @@ never add turns, because every extra turn re-reads the whole context and writes 
 - [ ] **BLAKE3 for blob ids, only if a shared or team cache ships**: tamper-proof, shareable ids.
       Computed only when a marker is emitted, so its cost doesn't matter
 - [ ] Parse with `RawValue` and only rewrite the touched field; skip re-serializing the rest
-- [ ] `hyperfine` CI gate: 1 KB, 100 KB and 1 MB payloads, fail above 2 ms p99 (excluding process spawn)
+- [ ] `hyperfine` CI gate: 1 KB, 100 KB and 1 MB payloads, fail above 2 ms p99 (excluding process spawn).
+      The job exists but is report-only for v0.1.0 and some cases are over budget (#10)
 
 ## Harnesses
 - [ ] Verify the Copilot skills folder (`~/.copilot/skills`) and the VS Code PascalCase hook reply format

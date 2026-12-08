@@ -1,7 +1,7 @@
-//! On-disk state: per-session index of piggybank outputs and lines, global blob store, stats log.
-//! Plain text files only, so a crash or a concurrent hook can never corrupt anything important.
+//! On-disk state: per-session index of seen outputs and their lines, global blob store, stats log.
+//! Append-only files, so a crash or a concurrent hook can never corrupt anything important.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
@@ -41,27 +41,52 @@ pub fn id(h: u64) -> String {
     format!("{:010x}", h >> 24)
 }
 
+/// An id made safe for a file name. If anything had to be dropped, a hash of the whole id
+/// is appended after a '~' (never kept from input), so distinct ids stay distinct.
 pub fn sanitize(session: &str) -> String {
+    if session.is_empty() {
+        return "default".into();
+    }
     let s: String = session
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .take(80)
         .collect();
-    if s.is_empty() {
-        "default".into()
-    } else {
+    if s == session {
         s
+    } else {
+        format!("{}~{:016x}", &s[..s.len().min(63)], fnv(session.as_bytes()))
+    }
+}
+
+/// The key of a Session: the session_id, plus the agent_id for a subagent.
+/// `sanitize` never emits '.', so the separator is unambiguous.
+pub fn session_key(session: &str, agent: Option<&str>) -> String {
+    match agent {
+        Some(a) if !a.is_empty() => format!("{}.{}", sanitize(session), sanitize(a)),
+        _ => sanitize(session),
     }
 }
 
 pub struct Entry {
     pub label: String,
+    /// The model was shown this output unchanged, not cleaned or partly elided.
+    pub verbatim: bool,
 }
+
+/// An earlier Original, as indexed for Run dedup.
+pub struct Source {
+    pub hash: u64,
+    /// One hash per line of the Original, in order. `HIDDEN` where the model never saw it.
+    pub lines: Vec<u64>,
+}
+
+/// Stands for a line that was elided or altered, so no Run can include it.
+pub const HIDDEN: u64 = 0;
 
 pub struct Session {
     dir: PathBuf,
     pub full: HashMap<u64, Entry>,
-    pub lines: HashSet<u64>,
 }
 
 fn append(path: &PathBuf, text: &str) -> io::Result<()> {
@@ -70,8 +95,9 @@ fn append(path: &PathBuf, text: &str) -> io::Result<()> {
 }
 
 impl Session {
-    pub fn open(session: &str) -> io::Result<Self> {
-        let dir = root().join("sessions").join(sanitize(session));
+    /// `key` comes from `session_key`.
+    pub fn open(key: &str) -> io::Result<Self> {
+        let dir = root().join("sessions").join(key);
         // After an idle gap the agent may have cleared old tool results on its own
         // (Claude Code's time-based microcompact). Forget them too, so a marker never
         // claims something is "already in context" when it is not.
@@ -88,32 +114,44 @@ impl Session {
         let mut full = HashMap::new();
         if let Ok(idx) = fs::read_to_string(dir.join("index")) {
             for l in idx.lines() {
-                let mut p = l.splitn(2, '\t');
-                if let (Some(h), Some(label)) = (p.next(), p.next()) {
+                let mut p = l.splitn(3, '\t');
+                if let (Some(h), Some(verbatim), Some(label)) = (p.next(), p.next(), p.next()) {
                     if let Ok(h) = u64::from_str_radix(h, 16) {
-                        full.insert(h, Entry { label: label.to_string() });
+                        let verbatim = verbatim == "1";
+                        full.insert(h, Entry { label: label.to_string(), verbatim });
                     }
                 }
             }
         }
-        let mut lines = HashSet::new();
-        if let Ok(ls) = fs::read_to_string(dir.join("lines")) {
-            for l in ls.lines() {
-                if let Ok(h) = u64::from_str_radix(l, 16) {
-                    lines.insert(h);
-                }
-            }
-        }
-        Ok(Session { dir, full, lines })
+        Ok(Session { dir, full })
     }
 
-    pub fn record_full(&mut self, h: u64, label: &str) {
+    /// The earlier Originals, in the order they were seen. Read only when a call
+    /// looks for Runs, so a Whole-output dedup never pays for it.
+    ///
+    /// Records are binary: source hash, line count, line hashes, all little-endian u64.
+    /// A damaged file can only lose or misplace candidates, which verify-on-hit rejects.
+    pub fn sources(&self) -> Vec<Source> {
+        let bytes = fs::read(self.dir.join("runs")).unwrap_or_default();
+        let (chunks, _) = bytes.as_chunks::<8>();
+        let mut words = chunks.iter().map(|c| u64::from_le_bytes(*c));
+        let mut sources = Vec::new();
+        while let (Some(hash), Some(n)) = (words.next(), words.next()) {
+            let n = usize::try_from(n).unwrap_or(usize::MAX);
+            sources.push(Source { hash, lines: words.by_ref().take(n).collect() });
+        }
+        sources
+    }
+
+    pub fn record_full(&mut self, h: u64, label: &str, verbatim: bool) {
         if self.full.contains_key(&h) {
             self.touch();
             return;
         }
-        let _ = append(&self.dir.join("index"), &format!("{h:016x}\t{label}\n"));
-        self.full.insert(h, Entry { label: label.to_string() });
+        let label = label.replace(char::is_control, " ");
+        let line = format!("{h:016x}\t{}\t{label}\n", u8::from(verbatim));
+        let _ = append(&self.dir.join("index"), &line);
+        self.full.insert(h, Entry { label, verbatim });
     }
 
     /// Mark the session active (the idle clock runs from the index file's mtime).
@@ -124,15 +162,14 @@ impl Session {
         }
     }
 
-    pub fn record_lines(&mut self, hs: &[u64]) {
-        let mut buf = String::new();
-        for h in hs {
-            if self.lines.insert(*h) {
-                buf.push_str(&format!("{h:016x}\n"));
-            }
+    pub fn record_source(&self, source: &Source) {
+        let hs = &source.lines;
+        let mut rec = Vec::with_capacity((hs.len() + 2) * 8);
+        for w in [source.hash, hs.len() as u64].iter().chain(hs) {
+            rec.extend_from_slice(&w.to_le_bytes());
         }
-        if !buf.is_empty() {
-            let _ = append(&self.dir.join("lines"), &buf);
+        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(self.dir.join("runs")) {
+            let _ = f.write_all(&rec);
         }
     }
 }
@@ -151,24 +188,130 @@ pub fn get_blob(id: &str) -> Option<String> {
     fs::read_to_string(root().join("blobs").join(format!("{id}.txt"))).ok()
 }
 
-pub fn log_stat(session: &str, tool: &str, before: usize, after: usize) {
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let _ = fs::create_dir_all(root());
-    let tool: String = tool.chars().filter(|c| !c.is_control() && *c != '\t').collect();
-    let _ = append(
-        &root().join("stats.tsv"),
-        &format!("{ts}\t{}\t{tool}\t{before}\t{after}\n", sanitize(session)),
-    );
+/// One call in the hook log, stats.tsv.
+#[derive(Debug, PartialEq)]
+pub struct LogRecord {
+    pub ts: u64,
+    /// The Session key, already safe (from `session_key`).
+    pub key: String,
+    pub tool: String,
+    /// Empty when the event has none.
+    pub tool_use_id: String,
+    /// Bytes of output before and after piggybank.
+    pub before: u64,
+    pub after: u64,
 }
 
+impl LogRecord {
+    fn to_line(&self) -> String {
+        let clean = |s: &str| s.chars().filter(|c| !c.is_control()).collect::<String>();
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\n",
+            self.ts,
+            self.key,
+            clean(&self.tool),
+            self.before,
+            self.after,
+            clean(&self.tool_use_id)
+        )
+    }
+
+    fn parse(line: &str) -> Option<Self> {
+        let mut f = line.split('\t');
+        Some(LogRecord {
+            ts: f.next()?.parse().unwrap_or(0),
+            key: f.next()?.to_string(),
+            tool: f.next()?.to_string(),
+            before: f.next()?.parse().unwrap_or(0),
+            after: f.next()?.parse().unwrap_or(0),
+            tool_use_id: f.next().unwrap_or("").to_string(),
+        })
+    }
+}
+
+fn log_path() -> PathBuf {
+    root().join("stats.tsv")
+}
+
+pub fn read_log() -> Vec<LogRecord> {
+    let data = fs::read_to_string(log_path()).unwrap_or_default();
+    data.lines().filter_map(LogRecord::parse).collect()
+}
+
+pub fn log_stat(key: &str, tool: &str, tool_use_id: &str, before: usize, after: usize) {
+    let record = LogRecord {
+        ts: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        key: key.to_string(),
+        tool: tool.to_string(),
+        tool_use_id: tool_use_id.to_string(),
+        before: before as u64,
+        after: after as u64,
+    };
+    let _ = fs::create_dir_all(root());
+    let _ = append(&log_path(), &record.to_line());
+}
+
+/// Forget the main Session and all of its subagent Sessions.
 pub fn reset_session(session: &str) {
-    let _ = fs::remove_dir_all(root().join("sessions").join(sanitize(session)));
+    let main = sanitize(session);
+    let subagents = format!("{main}.");
+    let Ok(entries) = fs::read_dir(root().join("sessions")) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if *name == *main || name.starts_with(&subagents) {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
 }
 
 pub fn reset_all() {
     let _ = fs::remove_dir_all(root().join("sessions"));
     let _ = fs::remove_dir_all(root().join("blobs"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_record_format() {
+        let record = LogRecord {
+            ts: 1700000000,
+            key: "s1.a1".into(),
+            tool: "Ba\tsh".into(),
+            tool_use_id: "toolu_\n1".into(),
+            before: 10,
+            after: 4,
+        };
+        let line = record.to_line();
+        assert_eq!(line, "1700000000\ts1.a1\tBash\t10\t4\ttoolu_1\n");
+        let read = LogRecord::parse(line.trim_end_matches('\n')).unwrap();
+        assert_eq!((read.tool.as_str(), read.tool_use_id.as_str()), ("Bash", "toolu_1"));
+        assert_eq!(LogRecord::parse("0\ts\tbash\t3\t3\t").unwrap().tool_use_id, "");
+        assert_eq!(LogRecord::parse("garbage"), None);
+    }
+
+    #[test]
+    fn session_key_is_session_id_plus_agent_id() {
+        assert_eq!(session_key("s-1_a", None), "s-1_a");
+        assert_eq!(session_key("s1", Some("")), "s1");
+        assert_eq!(session_key("s1", Some("a1")), "s1.a1");
+        assert_eq!(session_key("", None), "default");
+    }
+
+    #[test]
+    fn session_key_never_merges_distinct_ids() {
+        let long = "x".repeat(80);
+        let (a, b) = (format!("{long}a"), format!("{long}b"));
+        assert_ne!(session_key(&a, None), session_key(&b, None), "truncated session_id");
+        assert_ne!(session_key(&a, None), session_key(&long, None), "truncated vs exactly 80");
+        assert_ne!(session_key("s", Some(&a)), session_key("s", Some(&b)), "truncated agent_id");
+        assert_ne!(session_key("a.b", None), session_key("ab", None), "dropped characters");
+        assert_ne!(session_key("a.b", None), session_key("a", Some("b")), "separator in the id");
+        assert_ne!(session_key("!", None), session_key("default", None), "nothing left");
+    }
 }

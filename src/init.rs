@@ -7,8 +7,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const SKILL: &str = include_str!("../skills/piggybank/SKILL.md");
-/// Claude Code tools worth deduping. Edits, writes and prompts are never touched.
-const CLAUDE_MATCHER: &str = "Bash|Read|Grep|Glob|WebFetch|WebSearch|Task|mcp__.*";
 
 fn is_ours(cmd: &str) -> bool {
     ["piggybank hook", "piggybank\" hook", "piggybank.exe hook", "piggybank.exe\" hook", "piggybank reset", "piggybank\" reset", "piggybank.exe reset", "piggybank.exe\" reset"]
@@ -37,7 +35,9 @@ fn read_json(path: &Path) -> Result<Value, String> {
         Ok(s) if s.trim().is_empty() => Ok(json!({})),
         Ok(s) => serde_json::from_str(&s)
             .map_err(|e| format!("{} is not valid JSON ({e}); not touching it", path.display())),
-        Err(_) => Ok(json!({})),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        // Not UTF-8, or unreadable: writing over it would lose its bytes.
+        Err(e) => Err(format!("cannot read {} ({e}); not touching it", path.display())),
     }
 }
 
@@ -84,7 +84,9 @@ fn claude(project: bool, remove: bool) -> Result<(), String> {
     let hooks = hooks.as_object_mut().ok_or("settings.hooks is not an object")?;
     let exe = exe();
     let wanted = [
-        ("PostToolUse", CLAUDE_MATCHER, quoted(&exe, "hook")),
+        // No matcher: every call must be logged, or `bill` reports it as never ran.
+        // Which outputs may change is decided in the hook.
+        ("PostToolUse", "", quoted(&exe, "hook")),
         // Compaction drops the originals from context: forget them so we never point at nothing.
         ("PreCompact", "", quoted(&exe, "reset --hook")),
     ];
@@ -175,7 +177,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
     if code == 0 && !remove {
-        println!("done. Restart your agent. `piggybank stats` shows savings.");
+        println!("done. Restart your agent. `piggybank stats` shows hook activity.");
     }
     code
 }
