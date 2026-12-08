@@ -20,6 +20,7 @@ USAGE
                                forget what a session has piggybank (after compaction)
   piggybank init [claude|copilot|all|auto] [--project] [--remove]
                                wire hooks and the skill into your harness
+                               (Copilot support is experimental)
   piggybank version
 
 ENV  PIGGY_OFF=1  PIGGY_MIN_BYTES=256  PIGGY_RUN=8  PIGGY_IDLE_MIN=60  PIGGY_HOME=<dir>

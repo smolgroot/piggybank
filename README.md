@@ -3,8 +3,8 @@
 **Stop paying twice for the same tool output.**
 
 Agents re-run `cargo test`, re-read the same file and re-grep the same tree. Each copy goes
-back into the context and gets billed again on **every later turn**. `piggybank` is a ~650 KB Rust
-binary that sits on the PostToolUse hook and swaps a repeat for a one-line pointer:
+back into the context and is billed again on later turns. `piggybank` is a Rust binary (under
+1 MB) that sits on the PostToolUse hook and swaps a repeat for a one-line **Marker**:
 
 ```
 [oink#3fa91c02d1: identical to earlier output of Bash `cargo test`, already in context. Full text: `piggybank show 3fa91c02d1`]
@@ -14,44 +14,102 @@ binary that sits on the PostToolUse hook and swaps a repeat for a one-line point
 curl -fsSL https://raw.githubusercontent.com/smolgroot/piggybank/main/install.sh | sh
 ```
 
-That one command installs the binary, finds Claude Code and/or Copilot CLI, wires the hooks and
-drops a 55-token skill so the model knows what the markers mean. Restart your agent and you're set.
+On Linux and macOS (x86_64 and arm64) this downloads the latest release, checks its sha256, and
+installs the binary to `~/.local/bin`. It then wires the hooks and a short skill into whichever of
+`~/.claude` and `~/.copilot` it finds. Add `~/.local/bin` to your `PATH` if it isn't there, so the
+agent can run `piggybank show`, and restart your agent. `PIGGY_VERSION`, `PIGGY_BIN_DIR`,
+`PIGGY_INIT` and `PIGGY_NO_INIT=1` change what the installer does.
 
 ## What it does, per tool output
 
-1. Strips ANSI codes and `\r` progress-bar redraws
-2. Collapses identical consecutive lines (`[oink: line above repeated 412 more times]`)
-3. **Whole-output dedup**: identical to anything earlier in this session → one-line marker
-4. **Run dedup**: ≥ 8 lines that appear together, in the same order, in one earlier output this session → one-line marker naming that output; `show` returns exactly the elided lines
-   (re-running a test suite with one new failure keeps only the new part)
+1. **Whole-output dedup**: identical to an earlier output in this **Session** → one Marker
+2. **Run dedup**: a block of at least 8 substantive lines that appears contiguously and in the same
+   order in one earlier output of this Session → one Marker naming that output. A line is
+   substantive if it has 8 or more characters; shorter and blank lines may sit inside a Run but
+   don't count. So a test rerun with one new failure keeps the new part
+3. In the lines that stay: strips ANSI codes, `\r` progress-bar redraws and trailing spaces, and
+   collapses 3 or more identical consecutive lines into one plus a Marker
 
-It is **lossless**: every elided byte is stored locally, so `piggybank show <id>` gives it back. It never
-summarizes, never guesses, and has no per-command filters that can drop the line you needed.
-It **fails open**: bad input, unknown harness or any error means no output, so your agent sees the
-original result.
+Before a dedup Marker is written, the stored bytes are compared with the new output. A hash match
+alone never hides anything.
+
+## Lossless
+
+**Lossless** means that `piggybank show <id>` returns every elided **Original** byte for byte
+([ADR-0001](docs/adr/0001-lossless-means-original-bytes.md)). The Original is stored locally before
+anything is changed. For a whole-output or repeated-line Marker, `show` returns the whole output;
+for a Run Marker, it returns exactly the elided lines.
+
+Stripping ANSI codes, redraws and trailing spaces adds no Marker, so the model is given no id for
+those changes.
+
+`piggybank reset --all` deletes the stored Originals, after which old ids no longer resolve.
+
+The hook **fails open**: bad input, an unknown payload or an error means no output, so your agent
+sees the tool's own result.
+
+## Sessions
+
+Outputs are only deduplicated within one **Session**. The main agent and each Claude Code subagent
+are separate Sessions, so a subagent is never pointed at output only its parent or a sibling saw.
+
+A Session is forgotten:
+
+- **On compaction.** Claude Code gets a `PreCompact` hook that runs `piggybank reset --hook`, which
+  clears the main Session and its subagents.
+- **After 60 idle minutes** (`PIGGY_IDLE_MIN`), counted from the last output of at least
+  `PIGGY_MIN_BYTES`.
+
+### The idle timer is a heuristic
+
+Claude Code can drop old content from the context after a pause, but it is not a contract piggybank
+can rely on (details and links in [#11](https://github.com/smolgroot/piggybank/issues/11)):
+
+- Claude Code documents *idle compaction* (v2.1.290+) at about 54 idle minutes for conversations of
+  200K tokens or more. It follows the 1-hour prompt-cache TTL of subscription plans; with an API
+  key, Bedrock, Vertex or Foundry the default TTL is 5 minutes and it may not apply.
+- Its docs mention clearing old tool results but give no timeout. A 60-minute figure comes only
+  from unofficial, unverified reverse engineering.
+
+If content is removed before piggybank forgets it, a Marker can point at text the model no longer
+has. `piggybank show <id>` still returns it.
+
+### Known limit: rewind
+
+piggybank does not detect a conversation rewind (`/rewind`). This is **inferred from the Claude
+Code docs and has not been observed**: a rewind keeps the same session id and fires no hook. If so,
+piggybank still remembers output that the rewind removed, and a later repeat becomes a Marker
+pointing at text the model can't see.
+
+`piggybank show <id>` recovers it. To make piggybank forget, run
+`piggybank reset --session <session id>`. A plain `piggybank reset` only clears the `default`
+Session.
 
 ## Harnesses
 
 | Harness | How | Replace mechanism |
 |---|---|---|
-| Claude Code | `PostToolUse` in `~/.claude/settings.json` | `hookSpecificOutput.updatedToolOutput` (same shape as the tool's own output) |
-| GitHub Copilot CLI / cloud agent | `postToolUse` in `~/.copilot/hooks/piggybank.json` or `.github/hooks/` | `modifiedResult.textResultForLlm` |
-| VS Code-style PascalCase hooks | same payload as Claude | same as Claude |
-| Anything else (Codex, Gemini, OpenCode plugins, scripts) | `cmd \| piggybank filter --session $ID --label "cmd"` | stdout |
+| Claude Code | `PostToolUse` and `PreCompact` in `~/.claude/settings.json` | `hookSpecificOutput.updatedToolOutput` (same shape as the tool's own output) |
+| GitHub Copilot CLI / cloud agent (**experimental**: not tested against a real session) | `postToolUse` in `~/.copilot/hooks/piggybank.json` or `.github/hooks/` | `modifiedResult.textResultForLlm` |
+| Anything else that can pipe text | `cmd \| piggybank filter --session $ID --label "cmd"` | stdout |
 
-`piggybank init claude|copilot|all [--project] [--remove]` sets up one harness by hand.
-`--project` writes to `.claude/` / `.github/hooks/` so the whole team gets it.
+`filter` expects UTF-8 text: given other bytes it currently prints nothing.
 
-Claude Code also gets a `PreCompact` hook that runs `piggybank reset --hook`. After compaction the
-originals are gone from the context, so piggybank forgets them and never points at nothing.
+`piggybank init claude|copilot|all [--project] [--remove]` sets up a harness by hand. It is safe to
+rerun and backs up a JSON file before changing it. `--project` writes to `.claude/` or `.github/` in
+the current directory. The hook command holds the absolute path of your `piggybank` binary, so
+teammates sharing those files need it at the same path.
 
 ## Safety rails
 
-- Never touches Edit/Write/NotebookEdit/AskUserQuestion/ExitPlanMode/Todo output
-- In Claude Code the hook runs for every tool so each call is logged, but only Bash, Read, Grep, Glob, WebFetch, WebSearch, Task, Agent and MCP output can change. If you installed an earlier build, rerun `piggybank init`
-- File reads (`Read`, `view`, `*read_file`) are never cleaned or partly elided; only whole-output dedup applies, because exact-match edits need the real lines
-- Outputs under 256 bytes are left alone, because a marker would cost more than it saves
-- State is per session, so two sessions never dedup against each other
+- Never changes Edit, Write, NotebookEdit, AskUserQuestion, ExitPlanMode or Todo output
+- In Claude Code the hook runs for every tool so each call is logged, but only output of Bash, Read,
+  Grep, Glob, WebFetch, WebSearch, Task, Agent and MCP tools can change, and only in text fields
+  (`stdout`, `stderr`, `content`, `output`, `result`, `text`, `file`). If you installed an earlier
+  build, rerun `piggybank init`
+- File reads (`Read`, `view`, `*read_file`) are never cleaned or partly elided; only whole-output
+  dedup applies, because exact-match edits need the real lines
+- Outputs under 256 bytes are left alone, because a Marker would cost more than it saves
 
 ## Config (env)
 
@@ -59,11 +117,14 @@ originals are gone from the context, so piggybank forgets them and never points 
 |---|---|---|
 | `PIGGY_OFF` | `0` | `1` disables the hook |
 | `PIGGY_MIN_BYTES` | `256` | ignore smaller outputs |
-| `PIGGY_RUN` | `8` | min repeated lines to elide |
-| `PIGGY_IDLE_MIN` | `60` | forget a session after this idle gap (matches Claude Code clearing old results) |
-| `PIGGY_HOME` | `~/.cache/piggybank` | state dir |
+| `PIGGY_RUN` | `8` | min substantive lines in a Run (at least 2) |
+| `PIGGY_IDLE_MIN` | `60` | forget a Session after this idle gap; `0` never does |
+| `PIGGY_HOME` | `~/.cache/piggybank` | state dir (`$XDG_CACHE_HOME/piggybank` if that is set) |
+| `PIGGY_SESSION` | `default` | Session for `filter` without `--session` |
 
 ## `piggybank stats`
+
+For example:
 
 ```
 sessions        12
@@ -72,34 +133,23 @@ hits            311
 bytes in/out    9800000 -> 6100000  (-37.8%)
 ```
 
-This is hook activity, not a savings claim: bytes are not billed tokens.
+This is hook activity only, not a savings claim: bytes are not billed tokens.
 
 ## `piggybank bill`
 
-Real token usage and cost from your Claude Code transcripts, subagents included. For each transcript
-it also lists calls that succeeded but are missing from the hook log (`never ran`). Failed and denied
-calls are left out, because Claude Code doesn't send them to `PostToolUse`.
+Token usage from your Claude Code transcripts: input, cache-write, cache-read and output per model,
+priced from a built-in table of per-model API prices. A model missing from the table is shown as
+`(unpriced)`. It shows what a session cost, not what piggybank saved.
 
-## Why another one? Because the others can't show you the bill
+```sh
+piggybank bill                        # sessions in the hook log, subagents included
+piggybank bill path/to/session.jsonl  # chosen transcripts
+piggybank bill --price 3,3.75,0.30,15 # input, cache-write, cache-read, output per 1M tokens
+```
 
-Independent paired benchmarks of the most popular command rewriter (JetBrains, Quesma, 2026)
-found **no net cost saving and sometimes higher cost**, even with "60-90% tokens saved" on its own
-dashboard. Three reasons: savings counted as `bytes/4` instead of billed tokens, prompt caching
-already makes repeated context cheap, and lossy compression adds turns (the model re-runs things to
-get back what was cut).
-
-piggybank is built around those failures:
-
-| | piggybank | squeez | rtk / chop / lean-ctx | headroom | caveman |
-|---|---|---|---|---|---|
-| Where | PostToolUse | Pre+PostToolUse, SessionStart, MCP | PreToolUse command rewrite | API proxy | prompt/skill |
-| Lossy? | **no** (dedup only) | yes (filters, truncation, summaries) | yes (per-command filters) | reversible | n/a (prose) |
-| Get elided text back | `piggybank show id`, no rerun | rerun with `--no-squeez` | rerun | model retrieves | n/a |
-| Touches system prompt / memory files | no | persona + memory files rewritten | instructions file | optional | yes |
-| Context overhead | ~55-token skill | 2.4 KB protocol + persona | small | n/a | skill |
-| Config | 6 env vars | ~40 keys | many filters | large | modes |
-
-Use them together if you like: caveman trims what the model writes, piggybank trims what it re-reads.
+For each transcript it also lists calls that succeeded but are missing from the hook log
+(`never ran`). Failed and denied calls are left out, because Claude Code doesn't send them to
+`PostToolUse`.
 
 ## Build
 

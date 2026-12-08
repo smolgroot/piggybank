@@ -440,6 +440,13 @@ fn only_allowlisted_claude_tools_are_changed_but_every_tool_is_logged() {
 }
 
 #[test]
+fn help_labels_copilot_experimental() {
+    let out = run(&tmp("help"), &["help"], "");
+    let init = &out[out.find("piggybank init").unwrap()..out.find("piggybank version").unwrap()];
+    assert!(init.contains("Copilot support is experimental"), "{init}");
+}
+
+#[test]
 fn init_claude_hooks_every_tool() {
     let h = tmp("init-matcher");
     std::fs::create_dir_all(h.join(".claude")).unwrap();
