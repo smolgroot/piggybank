@@ -105,6 +105,38 @@ fn reset_forgets_session() {
     assert_eq!(run(&h, &["hook"], &claude_bash("s", "x", &log)), "");
 }
 
+fn agent_bash(sid: &str, agent: &str, stdout: &str) -> String {
+    let mut v: Value = serde_json::from_str(&claude_bash(sid, "cargo test", stdout)).unwrap();
+    v["agent_id"] = json!(agent);
+    v.to_string()
+}
+
+#[test]
+fn subagents_are_separate_sessions() {
+    let h = tmp("agents");
+    let log = big_log();
+    run(&h, &["hook"], &claude_bash("s1", "cargo test", &log));
+    assert_eq!(run(&h, &["hook"], &agent_bash("s1", "a1", &log)), "", "subagent never saw the parent's output");
+    assert_eq!(run(&h, &["hook"], &agent_bash("s1", "a2", &log)), "", "nor a sibling's");
+    assert!(run(&h, &["hook"], &agent_bash("s1", "a1", &log)).contains("[oink#"), "own repeat is a Marker");
+    assert!(run(&h, &["hook"], &claude_bash("s1", "cargo test", &log)).contains("[oink#"), "main Session unaffected");
+}
+
+#[test]
+fn precompact_reset_forgets_main_and_subagents_but_not_prefix_neighbours() {
+    let h = tmp("reset-agents");
+    let log = big_log();
+    run(&h, &["hook"], &claude_bash("s1", "x", &log));
+    run(&h, &["hook"], &agent_bash("s1", "a1", &log));
+    run(&h, &["hook"], &claude_bash("s10", "x", &log));
+    run(&h, &["hook"], &agent_bash("s10", "a1", &log));
+    run(&h, &["reset", "--hook"], r#"{"session_id":"s1","hook_event_name":"PreCompact"}"#);
+    assert_eq!(run(&h, &["hook"], &claude_bash("s1", "x", &log)), "", "main forgotten");
+    assert_eq!(run(&h, &["hook"], &agent_bash("s1", "a1", &log)), "", "subagent forgotten");
+    assert!(run(&h, &["hook"], &claude_bash("s10", "x", &log)).contains("[oink#"), "s10 kept");
+    assert!(run(&h, &["hook"], &agent_bash("s10", "a1", &log)).contains("[oink#"), "s10 subagent kept");
+}
+
 #[test]
 fn show_returns_original_with_ansi_and_redraws() {
     let h = tmp("show-orig");
