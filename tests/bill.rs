@@ -106,3 +106,64 @@ fn bill_in_usage_text() {
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert!(stdout.contains("piggybank bill"), "usage should mention bill: {stdout}");
 }
+
+#[test]
+fn bill_default_discovery_maps_session_keys_to_transcripts_once() {
+    let tmp = std::env::temp_dir().join(format!("piggy-bill-keys-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let project = tmp.join(".claude").join("projects").join("p");
+    let write = |rel: &str, input: u64| {
+        let path = project.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let line = format!(
+            r#"{{"message":{{"id":"msg_{input}","model":"claude-sonnet-4-6","usage":{{"input_tokens":{input}}}}}}}"#
+        );
+        std::fs::write(path, line).unwrap();
+    };
+    // Seen as main and subagent; seen only as a subagent; an id that had to be altered.
+    write("both.jsonl", 1);
+    write("both/subagents/agent-a1.jsonl", 20);
+    write("subonly.jsonl", 300);
+    write("dotted.id.jsonl", 4000);
+    write("unrelated.jsonl", 50000);
+
+    // Keys as the hook writes them, taken from a real run rather than spelled by hand.
+    let piggy = tmp.join("piggy");
+    let big: String = (0..400).map(|i| format!("line number {i} of the output\n")).collect();
+    for (sid, agent) in [("both", None), ("both", Some("a1")), ("subonly", Some("a2")), ("dotted.id", None)] {
+        let mut event = serde_json::json!({
+            "hook_event_name": "PostToolUse",
+            "session_id": sid,
+            "tool_name": "Bash",
+            "tool_input": {"command": "x"},
+            "tool_response": {"stdout": big, "stderr": "", "interrupted": false, "isImage": false},
+        });
+        if let Some(a) = agent {
+            event["agent_id"] = a.into();
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+            .arg("hook")
+            .env("PIGGY_HOME", &piggy)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), event.to_string().as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+    let stats = std::fs::read_to_string(piggy.join("stats.tsv")).unwrap();
+    for key in ["\tboth\t", "\tboth.a1\t", "\tsubonly.a2\t", "\tdottedid~"] {
+        assert!(stats.contains(key), "missing {key:?} in stats: {stats}");
+    }
+
+    let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .arg("bill")
+        .env("HOME", &tmp)
+        .env("PIGGY_HOME", &piggy)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(stdout.matches("--- session").count(), 4, "stdout: {stdout}");
+    assert!(stdout.contains("total: 4321 tokens"), "stdout: {stdout}");
+}

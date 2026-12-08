@@ -311,7 +311,7 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
             let entry = grand_models.entry(model).or_default();
             entry.usage.add(&ms.usage);
             entry.cost += ms.cost;
-            if !ms.priced { entry.priced = false; } else { entry.priced = true; }
+            entry.priced = ms.priced;
         }
     }
 
@@ -351,7 +351,9 @@ pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
     for line in data.lines() {
         let fields: Vec<&str> = line.split('\t').collect();
         if fields.len() >= 2 {
-            sessions.insert(fields[1].to_string());
+            // A Session key is `<session>` or `<session>.<agent>`; both bill the same session.
+            let session = fields[1].split('.').next().unwrap_or_default();
+            sessions.insert(session.to_string());
         }
     }
 
@@ -366,7 +368,8 @@ pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
                     for entry in entries.flatten() {
                         let name = entry.file_name().to_string_lossy().to_string();
                         if let Some(session_id) = name.strip_suffix(".jsonl") {
-                            if sessions.contains(session_id) {
+                            // Keys can't be reversed once altered, so sanitize the file's id.
+                            if sessions.contains(&crate::store::sanitize(session_id)) {
                                 paths.push(entry.path());
                                 // Subagent transcripts: <project>/<session_id>/subagents/*.jsonl
                                 let subagents_dir = project_path.join(session_id).join("subagents");
