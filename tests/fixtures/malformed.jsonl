@@ -1,0 +1,4 @@
+this is not json at all
+{"type":"assistant","message":{"usage":{"input_tokens":1000,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":200}},"model":"claude-sonnet-4-20250514"}
+{"incomplete json
+{"type":"assistant","message":{}}
