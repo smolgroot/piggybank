@@ -174,6 +174,46 @@ fn cleanup_marker_show_resolves_to_original() {
 }
 
 #[test]
+fn sub_threshold_output_left_untouched() {
+    let h = tmp("sub-thresh");
+    // Short output with ANSI codes - under 256 bytes even with ANSI
+    let short = "\x1b[32mok\x1b[0m: 3 tests passed";
+    let out = run(&h, &["hook"], &claude_bash("s1", "cargo test", short));
+    // Sub-threshold output must be left untouched (no cleanup at all)
+    assert_eq!(out, "", "sub-threshold output must not be modified");
+}
+
+#[test]
+fn repeat_collapse_marker_carries_id() {
+    let h = tmp("repeat-id");
+    // Input large enough to pass min_bytes, with repeated lines that trigger collapse_repeats
+    let repeated = "warn: unused variable `x`";
+    let input = format!(
+        "Compiling foo v0.1.0\n{}\n{}\ntest result: ok",
+        // 60 repetitions to make it large and trigger the repeat collapse
+        (0..60).map(|_| repeated).collect::<Vec<_>>().join("\n"),
+        (0..10).map(|i| format!("test case_{i:03} ... ok")).collect::<Vec<_>>().join("\n"),
+    );
+    let out_raw = run(&h, &["hook"], &claude_bash("s1", "cargo test", &input));
+    // The hook should return a modified output with the collapse marker
+    let out: Value = serde_json::from_str(&out_raw).unwrap();
+    let stdout = out["hookSpecificOutput"]["updatedToolOutput"]["stdout"].as_str().unwrap();
+    // The repeat collapse marker must have the [oink#id: ...] form
+    assert!(
+        stdout.contains("[oink#") && stdout.contains("repeated"),
+        "repeat collapse marker must carry an id: {stdout}"
+    );
+    // Extract the id
+    let marker_pos = stdout.find("[oink#").unwrap();
+    let id_start = marker_pos + 6;
+    let id_end = stdout[id_start..].find(':').unwrap() + id_start;
+    let marker_id = &stdout[id_start..id_end];
+    // show must resolve to the whole Original
+    let shown = run(&h, &["show", marker_id], "");
+    assert_eq!(shown, input, "show must return the whole Original for repeat collapse markers");
+}
+
+#[test]
 fn idle_gap_forgets_session() {
     let h = tmp("idle");
     let log = big_log();

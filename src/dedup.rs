@@ -82,7 +82,7 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-pub fn collapse_repeats(s: &str) -> String {
+pub fn collapse_repeats(s: &str, orig_id: &str) -> String {
     let lines: Vec<&str> = s.split('\n').map(|l| l.trim_end()).collect();
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     let mut i = 0;
@@ -94,7 +94,11 @@ pub fn collapse_repeats(s: &str) -> String {
         let n = j - i;
         if n >= 3 && !lines[i].is_empty() {
             out.push(lines[i].to_string());
-            out.push(format!("[oink: line above repeated {} more times]", n - 1));
+            out.push(format!(
+                "[oink#{0}: line above repeated {1} more times. Full text: `piggybank show {0}`]",
+                orig_id,
+                n - 1
+            ));
         } else {
             out.extend(lines[i..j].iter().map(|l| l.to_string()));
         }
@@ -150,6 +154,12 @@ fn elide_runs(sess: &Session, text: &str, run: usize, orig_id: &str) -> String {
 
 /// Returns Some(new_text) when the output should be replaced, None to leave it alone.
 pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Option<String> {
+    // Sub-threshold outputs are left untouched: a marker would cost more than it saves,
+    // and cleaning without storing the Original would violate ADR-0001.
+    if input.len() < cfg.min_bytes {
+        return None;
+    }
+
     // Hash and store the Original before any cleanup (ADR-0001: Lossless means Original bytes).
     let h = fnv(input.as_bytes());
 
@@ -158,12 +168,8 @@ pub fn process(sess: &mut Session, label: &str, input: &str, cfg: &Config) -> Op
         input.to_string()
     } else {
         // Non-Read tools: cleanup still shortens what the model sees.
-        collapse_repeats(&strip_ansi(input))
+        collapse_repeats(&strip_ansi(input), &id(h))
     };
-
-    if clean.len() < cfg.min_bytes {
-        return (clean != input).then_some(clean);
-    }
 
     // Whole-output dedup matches on Original hash.
     if let Some(e) = sess.full.get(&h) {
@@ -206,11 +212,10 @@ mod tests {
     #[test]
     fn repeats() {
         let s = "a\nwarn x\nwarn x\nwarn x\nwarn x\nb";
-        assert_eq!(
-            collapse_repeats(s),
-            "a\nwarn x\n[oink: line above repeated 3 more times]\nb"
-        );
-        assert_eq!(collapse_repeats("x\nx\ny"), "x\nx\ny");
+        let out = collapse_repeats(s, "abc123");
+        assert!(out.contains("[oink#abc123: line above repeated 3 more times"), "{out}");
+        assert!(out.starts_with("a\nwarn x\n[oink#"), "{out}");
+        assert_eq!(collapse_repeats("x\nx\ny", "abc123"), "x\nx\ny");
     }
 
     fn test_home() -> std::path::PathBuf {
