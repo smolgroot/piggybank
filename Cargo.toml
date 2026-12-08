@@ -1,0 +1,19 @@
+[package]
+name = "piggybank"
+version = "0.1.0"
+edition = "2021"
+description = "Harness-agnostic PostToolUse hook that dedups agent tool output to cut token bills"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/smolgroot/piggybank"
+keywords = ["claude-code", "copilot", "tokens", "hooks", "llm"]
+categories = ["command-line-utilities", "development-tools"]
+
+[dependencies]
+serde_json = "1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "unwind"
+strip = true

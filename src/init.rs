@@ -1,0 +1,181 @@
+//! `piggybank init`: wire the hook (and the skill) into each harness. Idempotent; backs up
+//! any settings file it changes; never overwrites a file it cannot parse.
+
+use crate::store::home_dir;
+use serde_json::{json, Map, Value};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const SKILL: &str = include_str!("../skills/piggybank/SKILL.md");
+/// Claude Code tools worth deduping. Edits, writes and prompts are never touched.
+const CLAUDE_MATCHER: &str = "Bash|Read|Grep|Glob|WebFetch|WebSearch|Task|mcp__.*";
+
+fn is_ours(cmd: &str) -> bool {
+    ["piggybank hook", "piggybank\" hook", "piggybank.exe hook", "piggybank.exe\" hook", "piggybank reset", "piggybank\" reset", "piggybank.exe reset", "piggybank.exe\" reset"]
+        .iter()
+        .any(|p| cmd.contains(p))
+}
+
+fn exe() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "piggybank".into())
+}
+
+fn quoted(exe: &str, args: &str) -> String {
+    if exe.contains(' ') {
+        format!("\"{exe}\" {args}")
+    } else {
+        format!("{exe} {args}")
+    }
+}
+
+fn read_json(path: &Path) -> Result<Value, String> {
+    match fs::read_to_string(path) {
+        Ok(s) if s.trim().is_empty() => Ok(json!({})),
+        Ok(s) => serde_json::from_str(&s)
+            .map_err(|e| format!("{} is not valid JSON ({e}); not touching it", path.display())),
+        Err(_) => Ok(json!({})),
+    }
+}
+
+fn write_json(path: &Path, v: &Value) -> Result<(), String> {
+    if let Some(d) = path.parent() {
+        fs::create_dir_all(d).map_err(|e| e.to_string())?;
+    }
+    if path.exists() {
+        let _ = fs::copy(path, path.with_extension("json.piggy-bak"));
+    }
+    let s = serde_json::to_string_pretty(v).map_err(|e| e.to_string())?;
+    fs::write(path, s + "\n").map_err(|e| e.to_string())
+}
+
+fn write_skill(dir: PathBuf, remove: bool) {
+    let d = dir.join("piggybank");
+    if remove {
+        let _ = fs::remove_dir_all(&d);
+    } else if fs::create_dir_all(&d).is_ok() && fs::write(d.join("SKILL.md"), SKILL).is_ok() {
+        println!("  skill  -> {}", d.join("SKILL.md").display());
+    }
+}
+
+fn base(project: bool) -> Result<PathBuf, String> {
+    if project {
+        std::env::current_dir().map_err(|e| e.to_string())
+    } else {
+        home_dir().ok_or_else(|| "no HOME".to_string())
+    }
+}
+
+fn claude(project: bool, remove: bool) -> Result<(), String> {
+    let root = base(project)?.join(".claude");
+    let path = root.join("settings.json");
+    let mut v = read_json(&path)?;
+    if !v.is_object() {
+        return Err(format!("{} is not a JSON object", path.display()));
+    }
+    let hooks = v
+        .as_object_mut()
+        .unwrap()
+        .entry("hooks")
+        .or_insert_with(|| json!({}));
+    let hooks = hooks.as_object_mut().ok_or("settings.hooks is not an object")?;
+    let exe = exe();
+    let wanted = [
+        ("PostToolUse", CLAUDE_MATCHER, quoted(&exe, "hook")),
+        // Compaction drops the originals from context: forget them so we never point at nothing.
+        ("PreCompact", "", quoted(&exe, "reset --hook")),
+    ];
+    for (event, matcher, cmd) in wanted {
+        let arr = hooks.entry(event).or_insert_with(|| json!([]));
+        let Some(arr) = arr.as_array_mut() else { continue };
+        arr.retain(|g| {
+            !g.get("hooks")
+                .and_then(Value::as_array)
+                .map(|hs| hs.iter().any(|h| h.get("command").and_then(Value::as_str).is_some_and(is_ours)))
+                .unwrap_or(false)
+        });
+        if !remove {
+            let mut g = Map::new();
+            if !matcher.is_empty() {
+                g.insert("matcher".into(), json!(matcher));
+            }
+            g.insert("hooks".into(), json!([{ "type": "command", "command": cmd, "timeout": 10 }]));
+            arr.push(Value::Object(g));
+        }
+    }
+    hooks.retain(|_, v| v.as_array().map(|a| !a.is_empty()).unwrap_or(true));
+    write_json(&path, &v)?;
+    println!("claude  {} {}", if remove { "removed from" } else { "hooked ->" }, path.display());
+    write_skill(root.join("skills"), remove);
+    Ok(())
+}
+
+fn copilot(project: bool, remove: bool) -> Result<(), String> {
+    let (hooks_dir, skills_dir) = if project {
+        let b = base(true)?;
+        (b.join(".github").join("hooks"), b.join(".github").join("skills"))
+    } else {
+        let h = std::env::var_os("COPILOT_HOME")
+            .map(PathBuf::from)
+            .or_else(|| home_dir().map(|h| h.join(".copilot")))
+            .ok_or("no HOME")?;
+        (h.join("hooks"), h.join("skills"))
+    };
+    let path = hooks_dir.join("piggybank.json");
+    if remove {
+        let _ = fs::remove_file(&path);
+    } else {
+        let cmd = quoted(&exe(), "hook");
+        let v = json!({
+            "version": 1,
+            "hooks": { "postToolUse": [
+                { "type": "command", "bash": cmd, "powershell": cmd, "timeoutSec": 10 }
+            ]}
+        });
+        write_json(&path, &v)?;
+    }
+    println!("copilot {} {}", if remove { "removed from" } else { "hooked ->" }, path.display());
+    write_skill(skills_dir, remove);
+    Ok(())
+}
+
+pub fn run(args: &[String]) -> i32 {
+    let target = args.iter().find(|a| !a.starts_with("--")).map(String::as_str).unwrap_or("auto");
+    let project = args.iter().any(|a| a == "--project");
+    let remove = args.iter().any(|a| a == "--remove");
+    let home = home_dir().unwrap_or_default();
+    let (do_claude, do_copilot) = match target {
+        "claude" => (true, false),
+        "copilot" => (false, true),
+        "all" => (true, true),
+        "auto" => {
+            let c = home.join(".claude").exists();
+            let p = home.join(".copilot").exists() || std::env::var_os("COPILOT_HOME").is_some();
+            if !c && !p {
+                println!("piggybank: no ~/.claude or ~/.copilot found. Run `piggybank init claude` or `piggybank init copilot`.");
+                return 0;
+            }
+            (c, p)
+        }
+        other => {
+            eprintln!("piggybank: unknown harness '{other}' (claude | copilot | all | auto)");
+            return 2;
+        }
+    };
+    let mut code = 0;
+    for (on, f) in [(do_claude, claude as fn(bool, bool) -> Result<(), String>), (do_copilot, copilot)] {
+        if on {
+            if let Err(e) = f(project, remove) {
+                eprintln!("piggybank: {e}");
+                code = 1;
+            }
+        }
+    }
+    if code == 0 && !remove {
+        println!("done. Restart your agent. `piggybank stats` shows savings.");
+    }
+    code
+}
