@@ -86,6 +86,17 @@ fn edits_and_garbage_are_ignored() {
 }
 
 #[test]
+fn tampered_blob_yields_no_marker() {
+    let h = tmp("tampered");
+    let log = big_log();
+    run(&h, &["hook"], &claude_bash("s", "cargo test", &log));
+    // Same id, different bytes: what a hash collision would look like on disk.
+    let blob = std::fs::read_dir(h.join("blobs")).unwrap().next().unwrap().unwrap().path();
+    std::fs::write(&blob, "something else entirely").unwrap();
+    assert_eq!(run(&h, &["hook"], &claude_bash("s", "cargo test", &log)), "", "mismatch must pass through");
+}
+
+#[test]
 fn reset_forgets_session() {
     let h = tmp("reset");
     let log = big_log();
