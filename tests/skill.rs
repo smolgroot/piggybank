@@ -1,5 +1,5 @@
-/// Tests for the piggybank skill file (SKILL.md) content.
-/// Validates acceptance criteria from ticket #9.
+//! Tests for the piggybank skill file (SKILL.md) content.
+//! Validates acceptance criteria from ticket #9.
 
 const SKILL: &str = include_str!("../skills/piggybank/SKILL.md");
 
@@ -8,7 +8,7 @@ fn frontmatter_has_only_name_and_description() {
     let lines: Vec<&str> = SKILL.lines().collect();
     assert_eq!(lines[0], "---", "must start with frontmatter delimiter");
     let end = lines[1..].iter().position(|l| *l == "---").unwrap() + 1;
-    let fm: Vec<&str> = lines[1..end].iter().copied().collect();
+    let fm: Vec<&str> = lines[1..end].to_vec();
     assert_eq!(fm.len(), 2, "frontmatter must have exactly 2 fields");
     assert!(fm[0].starts_with("name:"), "first field must be name");
     assert!(fm[1].starts_with("description:"), "second field must be description");

@@ -22,7 +22,7 @@ USAGE
                                wire hooks and the skill into your harness
   piggybank version
 
-ENV  PIGGY_OFF=1  PIGGY_MIN_BYTES=256  PIGGY_RUN=8  PIGGY_PARTIAL_READ=0  PIGGY_IDLE_MIN=60  PIGGY_HOME=<dir>
+ENV  PIGGY_OFF=1  PIGGY_MIN_BYTES=256  PIGGY_RUN=8  PIGGY_IDLE_MIN=60  PIGGY_HOME=<dir>
 ";
 
 fn flag(args: &[String], name: &str) -> Option<String> {
@@ -43,13 +43,14 @@ fn filter(args: &[String]) -> i32 {
         .unwrap_or_else(|| "default".into());
     let label = flag(args, "--label").unwrap_or_else(|| "a command".into());
     let input = stdin_string();
-    let Ok(mut sess) = store::Session::open(&session) else {
+    let key = store::session_key(&session, None);
+    let Ok(mut sess) = store::Session::open(&key) else {
         print!("{input}");
         return 0;
     };
     let cfg = dedup::Config::for_tool(&label);
     let out = dedup::process(&mut sess, &label, &input, &cfg).unwrap_or_else(|| input.clone());
-    store::log_stat(&session, &label, input.len(), out.len());
+    store::log_stat(&key, &label, input.len(), out.len());
     print!("{out}");
     0
 }
