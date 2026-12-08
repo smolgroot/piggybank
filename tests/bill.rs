@@ -80,13 +80,22 @@ fn bill_price_override_changes_dollars_not_tokens() {
 
 #[test]
 fn bill_no_files_prints_error() {
-    let (_, stderr, code) = run_bill(&["/nonexistent/path.jsonl"]);
-    // With a nonexistent file it should still run (empty summary)
-    // but with no files at all, should error
-    let (_, stderr2, code2) = run_bill(&[]);
-    // No default transcripts in test env, so it hits the "no files" path
-    assert!(code == 0 || code2 == 1, "code: {code}, code2: {code2}");
-    let _ = (stderr, stderr2);
+    let tmp = std::env::temp_dir().join(format!("piggy-bill-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .arg("bill")
+        .env("HOME", &tmp)
+        .env("PIGGY_HOME", tmp.join("piggy"))
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&tmp);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty(), "stdout: {}", String::from_utf8_lossy(&out.stdout));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "piggybank bill: no transcript files found\n"
+    );
 }
 
 #[test]
