@@ -387,3 +387,52 @@ fn idle_gap_forgets_session() {
     std::fs::OpenOptions::new().append(true).open(&idx).unwrap().set_modified(old).unwrap();
     assert_eq!(run(&h, &["hook"], &claude_bash("s", "x", &log)), "", "stale session must not dedup");
 }
+
+/// Feed the same big output twice and say whether the second one was changed.
+fn dedups(home: &std::path::Path, tool: &str) -> bool {
+    let event = json!({
+        "session_id": tool, "tool_name": tool, "tool_use_id": "toolu_1",
+        "tool_input": {}, "tool_response": {"content": big_log()}
+    })
+    .to_string();
+    assert_eq!(run(home, &["hook"], &event), "", "{tool}: first sight");
+    !run(home, &["hook"], &event).is_empty()
+}
+
+#[test]
+fn only_allowlisted_claude_tools_are_changed_but_every_tool_is_logged() {
+    let h = tmp("allowlist");
+    for tool in ["Bash", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Task", "Agent", "mcp__s__t"] {
+        assert!(dedups(&h, tool), "{tool} should be deduped");
+    }
+    for tool in ["Skill", "BashOutput", "ToolSearch", "Edit"] {
+        assert!(!dedups(&h, tool), "{tool} should be left alone");
+        let log = std::fs::read_to_string(h.join("stats.tsv")).unwrap();
+        assert_eq!(log.matches(&format!("\t{tool}\t")).count(), 2, "{tool}: {log}");
+    }
+    // Copilot's tool names are lowercase and the Claude allowlist does not apply to them.
+    for tool in ["bash", "view", "powershell"] {
+        assert!(dedups(&h, tool), "{tool} should be deduped");
+    }
+}
+
+#[test]
+fn init_claude_hooks_every_tool() {
+    let h = tmp("init-matcher");
+    std::fs::create_dir_all(h.join(".claude")).unwrap();
+    let old = json!({"hooks": {"PostToolUse": [
+        {"matcher": "Bash|Task", "hooks": [{"type": "command", "command": "/x/piggybank hook"}]}
+    ]}});
+    std::fs::write(h.join(".claude/settings.json"), old.to_string()).unwrap();
+    let status = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .args(["init", "claude"])
+        .env("HOME", &h)
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(h.join(".claude/settings.json")).unwrap()).unwrap();
+    let groups = v["hooks"]["PostToolUse"].as_array().unwrap();
+    assert_eq!(groups.len(), 1, "old group replaced: {v}");
+    assert!(groups[0].get("matcher").is_none(), "no matcher means all tools: {v}");
+}

@@ -261,6 +261,47 @@ pub fn parse_price_override(s: &str) -> Option<Prices> {
     }
 }
 
+/// `(tool_use_id, tool name)` of each call in a transcript that succeeded, so PostToolUse
+/// should have seen it. Failed and denied calls (`is_error`) and calls still without a
+/// result never reach that hook.
+fn completed_calls(path: &Path) -> Vec<(String, String)> {
+    let content = std::fs::read_to_string(path).unwrap_or_default();
+    let mut calls = Vec::new();
+    let mut succeeded = HashSet::new();
+    for line in content.lines() {
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { continue };
+        let kind = v["type"].as_str();
+        let Some(blocks) = v["message"]["content"].as_array() else { continue };
+        for b in blocks {
+            match (kind, b["type"].as_str()) {
+                (Some("assistant"), Some("tool_use")) => {
+                    if let (Some(id), Some(name)) = (b["id"].as_str(), b["name"].as_str()) {
+                        calls.push((id.to_string(), name.to_string()));
+                    }
+                }
+                (Some("user"), Some("tool_result")) if b["is_error"] != true => {
+                    if let Some(id) = b["tool_use_id"].as_str() {
+                        succeeded.insert(id.to_string());
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    // `remove` also lists a call once if the transcript repeats it.
+    calls.retain(|(id, _)| succeeded.remove(id));
+    calls
+}
+
+/// The tool_use_ids in the hook log (last column of stats.tsv).
+fn logged_ids() -> HashSet<String> {
+    let data = std::fs::read_to_string(crate::store::root().join("stats.tsv")).unwrap_or_default();
+    data.lines()
+        .filter_map(|l| l.split('\t').nth(5))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Format and print the bill output.
 pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>) -> i32 {
     if paths.is_empty() {
@@ -272,6 +313,8 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
     let mut grand_cost = 0.0;
     let mut grand_unpriced = false;
     let mut grand_models: HashMap<String, ModelSummary> = HashMap::new();
+
+    let logged = logged_ids();
 
     for (i, path) in paths.iter().enumerate() {
         let summary = summarize_transcript(path, price_override);
@@ -301,6 +344,17 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
                 "  total: {} input, {} cache-write, {} cache-read, {} output = ${:.4}",
                 u.input, u.total_cache_write(), u.cache_read, u.output, summary.total_cost,
             );
+        }
+
+        let mut missed = completed_calls(path);
+        missed.retain(|(id, _)| !logged.contains(id));
+        if missed.is_empty() {
+            println!("  never ran: none");
+        } else {
+            println!("  never ran: {}", missed.len());
+            for (id, name) in missed {
+                println!("    {id} {name}");
+            }
         }
 
         // Aggregate into grand totals
@@ -341,9 +395,23 @@ pub fn print_bill(paths: &[std::path::PathBuf], price_override: Option<&Prices>)
     0
 }
 
+/// Every `agent-*.jsonl` under a session's subagents directory, at any depth
+/// (workflow subagents sit in `workflows/<run>/`).
+fn subagent_transcripts(dir: &Path, paths: &mut Vec<std::path::PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            subagent_transcripts(&e.path(), paths);
+        } else if name.starts_with("agent-") && name.ends_with(".jsonl") {
+            paths.push(e.path());
+        }
+    }
+}
+
 /// Discover transcript paths from stats.tsv sessions.
 /// Transcripts live at ~/.claude/projects/<project>/<session_id>.jsonl
-/// and subagent transcripts at <project>/<session_id>/subagents/*.jsonl.
+/// and subagent transcripts under <project>/<session_id>/subagents/.
 pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
     let stats_path = crate::store::root().join("stats.tsv");
     let data = std::fs::read_to_string(stats_path).unwrap_or_default();
@@ -371,16 +439,7 @@ pub fn default_transcript_paths() -> Vec<std::path::PathBuf> {
                             // Keys can't be reversed once altered, so sanitize the file's id.
                             if sessions.contains(&crate::store::sanitize(session_id)) {
                                 paths.push(entry.path());
-                                // Subagent transcripts: <project>/<session_id>/subagents/*.jsonl
-                                let subagents_dir = project_path.join(session_id).join("subagents");
-                                if let Ok(subs) = std::fs::read_dir(&subagents_dir) {
-                                    for sub in subs.flatten() {
-                                        let sub_name = sub.file_name().to_string_lossy().to_string();
-                                        if sub_name.ends_with(".jsonl") {
-                                            paths.push(sub.path());
-                                        }
-                                    }
-                                }
+                                subagent_transcripts(&project_path.join(session_id).join("subagents"), &mut paths);
                             }
                         }
                     }

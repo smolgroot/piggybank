@@ -135,6 +135,9 @@ fn bill_default_discovery_maps_session_keys_to_transcripts_once() {
     write("subonly.jsonl", 300);
     write("dotted.id.jsonl", 4000);
     write("unrelated.jsonl", 50000);
+    // Workflow subagents sit deeper; their journal is not a transcript.
+    write("both/subagents/workflows/wf_1/agent-a3.jsonl", 600000);
+    write("both/subagents/workflows/wf_1/journal.jsonl", 7000000);
 
     // Keys as the hook writes them, taken from a real run rather than spelled by hand.
     let piggy = tmp.join("piggy");
@@ -173,6 +176,51 @@ fn bill_default_discovery_maps_session_keys_to_transcripts_once() {
         .unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     let _ = std::fs::remove_dir_all(&tmp);
-    assert_eq!(stdout.matches("--- session").count(), 4, "stdout: {stdout}");
-    assert!(stdout.contains("total: 4321 tokens"), "stdout: {stdout}");
+    assert_eq!(stdout.matches("--- session").count(), 5, "stdout: {stdout}");
+    assert!(stdout.contains("total: 604321 tokens"), "stdout: {stdout}");
+}
+
+/// Run the real hook for each id, then `bill` on the fixture against that hook log.
+fn bill_after_hooking(name: &str, ids: &[&str]) -> String {
+    let piggy = std::env::temp_dir().join(format!("piggy-bill-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&piggy);
+    for id in ids {
+        let event = serde_json::json!({
+            "session_id": "s", "tool_name": "Bash", "tool_use_id": id,
+            "tool_response": {"stdout": "ok"},
+        });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+            .arg("hook")
+            .env("PIGGY_HOME", &piggy)
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        std::io::Write::write_all(&mut child.stdin.take().unwrap(), event.to_string().as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    }
+    let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .arg("bill")
+        .arg(fixture("never_ran.jsonl"))
+        .env("PIGGY_HOME", &piggy)
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_dir_all(&piggy);
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn bill_lists_exactly_the_call_missing_from_the_hook_log() {
+    // toolu_failed (is_error) and toolu_pending (no result) never reach PostToolUse.
+    let out = bill_after_hooking("missed", &["toolu_logged"]);
+    assert!(out.contains("  never ran: 1\n    toolu_missed Skill\n"), "{out}");
+    for id in ["toolu_logged", "toolu_failed", "toolu_pending"] {
+        assert!(!out.contains(id), "{id}: {out}");
+    }
+}
+
+#[test]
+fn bill_reports_none_missing_when_every_call_was_logged() {
+    let out = bill_after_hooking("all", &["toolu_logged", "toolu_missed"]);
+    assert!(out.contains("  never ran: none\n"), "{out}");
+    assert!(!out.contains("toolu_"), "{out}");
 }

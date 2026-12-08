@@ -48,6 +48,7 @@ originals are gone from the context, so piggybank forgets them and never points 
 ## Safety rails
 
 - Never touches Edit/Write/NotebookEdit/AskUserQuestion/ExitPlanMode/Todo output
+- In Claude Code the hook runs for every tool so each call is logged, but only Bash, Read, Grep, Glob, WebFetch, WebSearch, Task, Agent and MCP output can change. If you installed an earlier build, rerun `piggybank init`
 - File reads (`Read`, `view`, `*read_file`) are never cleaned or partly elided; only whole-output dedup applies, because exact-match edits need the real lines
 - Outputs under 256 bytes are left alone, because a marker would cost more than it saves
 - State is per session, so two sessions never dedup against each other
@@ -72,6 +73,12 @@ bytes in/out    9800000 -> 6100000  (-37.8%)
 ```
 
 This is hook activity, not a savings claim: bytes are not billed tokens.
+
+## `piggybank bill`
+
+Real token usage and cost from your Claude Code transcripts, subagents included. For each transcript
+it also lists calls that succeeded but are missing from the hook log (`never ran`). Failed and denied
+calls are left out, because Claude Code doesn't send them to `PostToolUse`.
 
 ## Why another one? Because the others can't show you the bill
 

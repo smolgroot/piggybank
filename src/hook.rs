@@ -16,6 +16,16 @@ pub fn skip_tool(name: &str) -> bool {
     SKIP.iter().any(|k| n.contains(k))
 }
 
+/// The Claude Code tools whose output may be changed; MCP tools (`mcp__*`) may too.
+const CLAUDE_DEDUP: &[&str] = &["Bash", "Read", "Grep", "Glob", "WebFetch", "WebSearch", "Task", "Agent"];
+
+/// The hook sees every tool so that each call is logged. Claude Code's built-in tools are
+/// capitalised, and any of those not listed is only logged. Lowercase names come from other
+/// harnesses sharing this payload shape (Copilot) and are left to `skip_tool`.
+fn log_only(tool: &str) -> bool {
+    tool.starts_with(|c: char| c.is_ascii_uppercase()) && !CLAUDE_DEDUP.contains(&tool)
+}
+
 pub fn label(tool: &str, args: &Value) -> String {
     let args = match args {
         Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
@@ -134,7 +144,7 @@ fn claude_style(v: &Value) -> Option<Value> {
     let key = session_key(sid, v.get("agent_id").and_then(Value::as_str));
     let mut resp = v.get("tool_response").cloned().unwrap_or(Value::Null);
     let mut cx = Ctx {
-        sess: (!skip_tool(tool)).then(|| Session::open(&key).ok()).flatten(),
+        sess: (!skip_tool(tool) && !log_only(tool)).then(|| Session::open(&key).ok()).flatten(),
         tool,
         label: label(tool, v.get("tool_input").unwrap_or(&Value::Null)),
         before: 0,
