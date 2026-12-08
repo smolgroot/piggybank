@@ -120,9 +120,8 @@ impl Session {
     /// A damaged file can only lose or misplace candidates, which verify-on-hit rejects.
     pub fn lines(&self) -> Vec<(u64, Vec<u64>)> {
         let bytes = fs::read(self.dir.join("runs")).unwrap_or_default();
-        let mut words = bytes
-            .chunks_exact(8)
-            .map(|c| u64::from_le_bytes(c.try_into().unwrap_or_default()));
+        let (chunks, _) = bytes.as_chunks::<8>();
+        let mut words = chunks.iter().map(|c| u64::from_le_bytes(*c));
         let mut lines = Vec::new();
         while let (Some(src), Some(n)) = (words.next(), words.next()) {
             let n = usize::try_from(n).unwrap_or(usize::MAX);

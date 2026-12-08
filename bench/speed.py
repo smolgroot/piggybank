@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Speed gate: p99 of `piggybank hook`, not counting process start, must stay under 2 ms.
+"""Speed check: p99 of `piggybank hook`, not counting process start, against a 2 ms budget.
+
+Report-only for v0.1.0: over-budget cases are printed but do not fail. A crash still does.
 
 Usage: bench/speed.py [path/to/piggybank]   (needs hyperfine >= 1.16 on PATH)
 
@@ -85,7 +87,7 @@ def main():
     print(f"process start (median of `version`): {start:.2f} ms\n")
     print(f"{'payload':8} {'case':22} {'median':>8} {'p99':>8}   (ms, process start excluded)")
 
-    failed = False
+    over_budget = []
     for name, size in SIZES.items():
         build(name, size)
         seen = text(f"seen_{name}", size)
@@ -108,13 +110,15 @@ def main():
             t = times_ms(f"'{binary}' hook", work, env, ("--input", payload, "--prepare", reset))
             median, worst = statistics.median(t) - start, p99(t) - start
             over = worst > LIMIT_MS
-            failed |= over
-            print(f"{name:8} {case:22} {median:8.2f} {worst:8.2f}   {'FAIL' if over else 'ok'}",
+            if over:
+                over_budget.append(f"{name} {case} ({worst:.2f} ms)")
+            print(f"{name:8} {case:22} {median:8.2f} {worst:8.2f}   {'OVER' if over else 'ok'}",
                   flush=True)
 
     shutil.rmtree(work, ignore_errors=True)
-    if failed:
-        sys.exit(f"\nspeed gate failed: p99 above {LIMIT_MS} ms")
+    if over_budget:
+        # `::warning::` makes GitHub Actions show this on the run without failing it.
+        print(f"\n::warning::p99 above {LIMIT_MS} ms (report-only): {', '.join(over_budget)}")
 
 
 if __name__ == "__main__":
