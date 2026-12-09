@@ -1,0 +1,16 @@
+{
+  "name": "piggybank",
+  "version": "0.0.0",
+  "description": "Replaces tool output an agent has already seen with a short pointer, losslessly",
+  "license": "MIT",
+  "repository": "github:smolgroot/piggybank",
+  "bin": { "piggybank": "bin/piggybank.js" },
+  "files": ["bin"],
+  "optionalDependencies": {
+    "@smolgroot/piggybank-linux-x64": "0.0.0",
+    "@smolgroot/piggybank-linux-arm64": "0.0.0",
+    "@smolgroot/piggybank-darwin-x64": "0.0.0",
+    "@smolgroot/piggybank-darwin-arm64": "0.0.0",
+    "@smolgroot/piggybank-win32-x64": "0.0.0"
+  }
+}
