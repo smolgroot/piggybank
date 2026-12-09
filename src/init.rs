@@ -45,6 +45,44 @@ fn bin_dir() -> Option<PathBuf> {
     home_dir().map(|h| h.join(".local").join("bin"))
 }
 
+/// The version an existing binary reports, if it exists and runs.
+fn installed_version(p: &Path) -> Option<String> {
+    if !p.exists() {
+        return None;
+    }
+    let out = std::process::Command::new(p).arg("version").output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    Some(s.trim().trim_start_matches("piggybank").trim().to_string()).filter(|v| !v.is_empty()).or(Some("unknown".into()))
+}
+
+/// Writes a temporary file beside `dest` and renames it into place, so a concurrent hook
+/// call never runs a half-written binary. Windows cannot replace a running executable, so
+/// the old file is moved aside first.
+fn replace_binary(src: &Path, dest: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("cannot copy to {}: {e}", dest.display());
+    let tmp = dest.with_extension(format!("tmp{}", std::process::id()));
+    fs::copy(src, &tmp).map_err(err)?;
+    if cfg!(windows) && dest.exists() {
+        let aside = dest.with_extension("old");
+        let _ = fs::remove_file(&aside);
+        if let Err(e) = fs::rename(dest, &aside) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err(e));
+        }
+    }
+    fs::rename(&tmp, dest).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        err(e)
+    })
+}
+
+fn warn_if_off_path(dir: &Path) {
+    let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d == dir));
+    if !on_path {
+        println!("warning: add {} to your PATH so the agent can run `piggybank show`", dir.display());
+    }
+}
+
 /// Run from node_modules (npm / npx), the binary's own path will vanish: copy it to a
 /// stable directory and register that copy instead (ADR-0003).
 fn copy_out_of_node_modules() -> Result<(), String> {
@@ -52,8 +90,13 @@ fn copy_out_of_node_modules() -> Result<(), String> {
     let dir = bin_dir().ok_or("no HOME")?;
     fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let dest = dir.join(format!("piggybank{}", std::env::consts::EXE_SUFFIX));
-    fs::copy(&me, &dest).map_err(|e| format!("cannot copy to {}: {e}", dest.display()))?;
-    println!("binary  copied -> {}", dest.display());
+    let old = installed_version(&dest);
+    replace_binary(&me, &dest)?;
+    match old {
+        Some(o) => println!("binary  {o} -> {} at {}", env!("CARGO_PKG_VERSION"), dest.display()),
+        None => println!("binary  copied -> {}", dest.display()),
+    }
+    warn_if_off_path(&dir);
     let _ = INSTALLED.set(dest.canonicalize().unwrap_or(dest).to_string_lossy().into_owned());
     Ok(())
 }
@@ -203,7 +246,11 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    if !remove {
+    if remove {
+        if let Some(p) = own_path() {
+            println!("binary  left in place at {} (remove it yourself if you want it gone)", p.display());
+        }
+    } else {
         if let Err(e) = copy_out_of_node_modules() {
             eprintln!("piggybank: {e}");
             return 1;
