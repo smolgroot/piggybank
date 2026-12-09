@@ -12,6 +12,13 @@ export default defineConfig({
     nav: [{ text: 'GitHub', link: 'https://github.com/smolgroot/piggybank' }],
     sidebar: [
       {
+        text: 'Start here',
+        items: [
+          { text: 'Install', link: '/install' },
+          { text: 'Harnesses', link: '/harnesses' },
+        ],
+      },
+      {
         text: 'Understand',
         items: [
           { text: 'How it works', link: '/how-it-works' },
@@ -21,9 +28,8 @@ export default defineConfig({
         ],
       },
       {
-        text: 'Use it',
+        text: 'Reference',
         items: [
-          { text: 'Harnesses', link: '/harnesses' },
           { text: 'Configuration', link: '/configuration' },
           { text: 'stats', link: '/stats' },
           { text: 'bill', link: '/bill' },

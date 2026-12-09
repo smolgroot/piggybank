@@ -43,10 +43,3 @@ Type "piggybank bill docs/demo/transcript.jsonl" Enter
 Sleep 1500ms
 Screenshot docs/public/shots/bill.png
 
-# init, in a throwaway project directory
-Hide
-Type "clear && cd $(mktemp -d)" Enter
-Show
-Type "piggybank init claude --project" Enter
-Sleep 1500ms
-Screenshot docs/public/shots/init.png

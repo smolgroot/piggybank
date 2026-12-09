@@ -6,22 +6,22 @@ Source docs/demo/theme.tape
 
 Set Width 1200
 Set Height 600
-Set TypingSpeed 25ms
+Set TypingSpeed 15ms
 
 Hide
 Type "export PIGGY_HOME=$(mktemp -d) PS1='$ ' && clear" Enter
 Show
 
 Type "# First run: the output passes through untouched" Enter
-Sleep 500ms
+Sleep 200ms
 Type "sh docs/demo/fixture.sh | piggybank filter" Enter
-Sleep 2500ms
+Sleep 2s
 
 Type "clear" Enter
 Type "# Same output again: one [oink#...] Marker" Enter
-Sleep 500ms
+Sleep 200ms
 Type "sh docs/demo/fixture.sh | piggybank filter" Enter
-Sleep 2500ms
+Sleep 2s
 
 Hide
 # The id comes from a throwaway state dir so it doesn't add calls to the stats shown below.
@@ -30,8 +30,8 @@ Show
 
 Type "# The Original comes back byte for byte" Enter
 Type "piggybank show $ID" Enter
-Sleep 2500ms
+Sleep 2s
 
 Type "clear" Enter
 Type "piggybank stats" Enter
-Sleep 2500ms
+Sleep 2s

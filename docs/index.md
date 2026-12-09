@@ -10,7 +10,7 @@ hero:
   actions:
     - theme: brand
       text: Get started
-      link: /build
+      link: /install
     - theme: alt
       text: How it works
       link: /how-it-works
