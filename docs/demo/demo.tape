@@ -25,8 +25,12 @@ Sleep 500ms
 Type "sh docs/demo/fixture.sh | piggybank filter" Enter
 Sleep 4s
 
+Hide
+Type "ID=$(sh docs/demo/fixture.sh | piggybank filter | grep -o 'oink#[0-9a-f]*' | head -1 | cut -d# -f2) && clear" Enter
+Show
+
 Type "# The Original comes back byte for byte" Enter
-Type "piggybank show 0d3b262ec4" Enter
+Type "piggybank show $ID" Enter
 Sleep 4s
 
 Type "clear" Enter
