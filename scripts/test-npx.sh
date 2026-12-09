@@ -1,5 +1,5 @@
 #!/bin/sh
-# Packs the real release binary into the host platform package, runs `npx piggybank init claude` from the local tarballs with a temp HOME, and checks the registered hook binary lives outside node_modules and runs.
+# Packs the real release binary into the host platform package, runs `npx @smolgroot/piggybank init claude` from the local tarballs with a temp HOME, and checks the registered hook binary lives outside node_modules and runs.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
@@ -26,7 +26,7 @@ export HOME="$work/home" USERPROFILE="$work/home" PIGGY_BIN_DIR="$work/bin" npm_
 (cd "$stage/main" && npm pack --pack-destination "$work/tgz" >/dev/null 2>&1) || fail "npm pack of main package"
 (cd "$work/prefix" && npm init -y >/dev/null 2>&1 && npm install --no-audit --no-fund "$work"/tgz/*.tgz >/dev/null 2>&1) || fail "npm install of tarballs"
 
-(cd "$work/prefix" && npx --no-install piggybank init claude) || fail "npx piggybank init claude"
+(cd "$work/prefix" && npx --no-install @smolgroot/piggybank init claude) || fail "npx @smolgroot/piggybank init claude"
 
 cmd="$(node -e '
 const s = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));

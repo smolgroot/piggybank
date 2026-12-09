@@ -22,7 +22,7 @@ echo "$(sha "$work/rel/piggybank-$t.zip")  piggybank-$t.zip" > "$work/rel/piggyb
 ver="$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/Cargo.toml" | head -n 1)"
 out="$(sh "$here/scripts/npm-release.sh" "v$ver" "$work/rel" --dry-run 2>&1)" || fail "dry run failed: $out"
 [ "$(printf '%s\n' "$out" | grep -c '^dry run: ')" = 6 ] || fail "expected 6 dry-run publishes: $out"
-printf '%s\n' "$out" | grep '^dry run: ' | tail -n 1 | grep -q '^dry run: piggybank@' || fail "main package not last: $out"
+printf '%s\n' "$out" | grep '^dry run: ' | tail -n 1 | grep -q '^dry run: @smolgroot/piggybank@' || fail "main package not last: $out"
 
 sh "$here/scripts/npm-release.sh" v9.9.9 "$work/rel" --dry-run >/dev/null 2>&1 && fail "version mismatch passed"
 echo tampered >> "$work/rel/piggybank-x86_64-apple-darwin.tar.gz"

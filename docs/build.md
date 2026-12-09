@@ -24,7 +24,7 @@ Before the first publish, configure trusted publishing for all six packages on n
 
 ### Promoting `next` to `latest`
 
-v0.1.2, the first npm release, is published under the `next` dist-tag. After checking it with `npx piggybank@next init`, promote it once:
+v0.1.2, the first npm release, is published under the `next` dist-tag. After checking it with `npx @smolgroot/piggybank@next init`, promote it once:
 
 ```sh
 for p in piggybank @smolgroot/piggybank-linux-x64 @smolgroot/piggybank-linux-arm64 \
