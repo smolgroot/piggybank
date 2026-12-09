@@ -8,9 +8,19 @@
 
 No savings percentage promised: bytes are not billed tokens. Run `piggybank bill` to see what your own conversations cost.
 
-Agents re-run the same commands, re-read the same files and re-grep the same trees. Each repeat goes back into the context and is billed again on every later turn.
+Agents re-run the same commands and re-read the same files, and each repeat goes back into the context. It is billed again on every later turn.
 
-Before, the same output again. After, one **Marker**:
+Before, the same output a second time:
+
+```
+test suite::case_01 ... ok (7 ms)
+test suite::case_02 ... ok (14 ms)
+test suite::case_03 ... ok (21 ms)
+... 9 more lines
+test result: ok. 12 passed; 0 failed
+```
+
+After, one **Marker**:
 
 ```
 [oink#3fa91c02d1: identical to earlier output of Bash `cargo test`, already in context. Full text: `piggybank show 3fa91c02d1`]

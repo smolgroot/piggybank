@@ -2,10 +2,10 @@ import { defineConfig } from 'vitepress'
 
 export default defineConfig({
   title: 'piggybank',
-  description: 'Lossless token savings for coding agents',
+  description: 'Agents pay twice for repeated tool output; piggybank swaps repeats for a one-line Marker',
   base: '/piggybank/',
   srcExclude: ['adr/**', 'agents/**'],
-  ignoreDeadLinks: false,
+  // Dead links fail the build by default, so ignoreDeadLinks is left unset.
   themeConfig: {
     nav: [
       { text: 'How it works', link: '/how-it-works' },
