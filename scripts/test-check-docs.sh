@@ -11,6 +11,7 @@ sh scripts/check-docs.sh . >/dev/null || { echo "real tree should pass" >&2; exi
 good="$tmp/good"
 mkdir -p "$good/docs/demo" "$good/docs/public" "$good/docs/.vitepress/theme"
 printf '# x\n\n## Language\n\n**Marker**:\nA pointer.\n\n**Run**:\nA block.\n' > "$good/GLOSSARY.md"
+# shellcheck disable=SC2016 # literal tape text, not to expand
 printf 'Set Theme { "name": "piggy" }\nHide\nType "export PIGGY_HOME=$(mktemp -d)"\nShow\n' > "$good/docs/demo/theme.tape"
 printf 'Output docs/demo/a.gif\nSource docs/demo/theme.tape\n' > "$good/docs/demo/a.tape"
 printf 'GIF89a' > "$good/docs/demo/a.gif"
@@ -39,6 +40,8 @@ case_of no-theme; edit "$tmp/no-theme/docs/demo/a.tape" '/^Source/d'; expect_fai
 case_of real-home; edit "$tmp/real-home/docs/demo/theme.tape" '/PIGGY_HOME/d'; expect_fail real-home
 case_of dead-card; edit "$tmp/dead-card/docs/index.md" 's|link: /page|link: /nope|'; expect_fail dead-card
 case_of no-frame; edit "$tmp/no-frame/docs/index.md" 's|pixel-frame|plain|'; expect_fail no-frame
-case_of own-home; printf 'Type "export PIGGY_HOME=$HOME/.piggybank"\n' >> "$tmp/own-home/docs/demo/a.tape"; expect_fail own-home
+case_of own-home
+# shellcheck disable=SC2016 # literal tape text, not to expand
+printf 'Type "export PIGGY_HOME=$HOME/.piggybank"\n' >> "$tmp/own-home/docs/demo/a.tape"; expect_fail own-home
 case_of orphan-gif; printf "# x\n" > "$tmp/orphan-gif/docs/page.md"; expect_fail orphan-gif
 echo ok
