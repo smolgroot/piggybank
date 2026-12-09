@@ -1,6 +1,6 @@
 #!/bin/sh
 # Docs rules: every VHS tape has its GIF, every referenced GIF exists, theme corners stay square,
-# and the landing page uses no glossary term.
+# the landing page uses no glossary term, its card links resolve, and its GIF is pixel-framed.
 # Usage: scripts/check-docs.sh [repo root]
 set -eu
 root="${1:-$(dirname "$0")/..}"
@@ -62,5 +62,11 @@ jargon="$(echo "$terms" | while IFS= read -r term; do
 done)"
 [ -z "$jargon" ] || err "docs/index.md uses glossary terms:
 $jargon"
+
+# Each landing-page card link is an existing page, and the demo GIF sits in a pixel frame.
+for link in $(sed -n 's/^[[:space:]]*link:[[:space:]]*\(\/[^[:space:]#]*\).*/\1/p' docs/index.md); do
+  [ -f "docs${link%/}.md" ] || [ -f "docs${link%/}/index.md" ] || err "docs/index.md: link $link has no page"
+done
+grep -q 'class="pixel-frame"' docs/index.md || err "docs/index.md: no GIF in a pixel-frame"
 
 exit "$fail"

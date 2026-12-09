@@ -15,7 +15,7 @@ printf 'Set Theme { "name": "piggy" }\n' > "$good/docs/demo/theme.tape"
 printf 'Output docs/demo/a.gif\nSource docs/demo/theme.tape\nType "export PIGGY_HOME=$(mktemp -d)"\n' > "$good/docs/demo/a.tape"
 printf 'GIF89a' > "$good/docs/demo/a.gif"
 printf 'GIF89a' > "$good/docs/public/b.gif"
-printf -- '---\nlayout: home\n---\nYour AI pays once.\n![a](/b.gif)\n' > "$good/docs/index.md"
+printf -- '---\nlayout: home\nfeatures:\n  - title: A\n    link: /page\n---\nYour AI pays once.\n<div class="pixel-frame"><img src="/b.gif"></div>\n' > "$good/docs/index.md"
 printf '![a](./demo/a.gif)\n' > "$good/docs/page.md"
 printf '.a { border-radius: 0; }\n.b { border-radius: 0px 0 0 0; }\n' > "$good/docs/.vitepress/theme/style.css"
 sh scripts/check-docs.sh "$good" >/dev/null || { echo "good fixture should pass" >&2; exit 1; }
@@ -35,4 +35,6 @@ case_of jargon; printf 'Each repeat becomes a marker.\n' >> "$tmp/jargon/docs/in
 case_of own-theme; printf 'Set Theme "Dracula"\n' >> "$tmp/own-theme/docs/demo/a.tape"; expect_fail own-theme
 case_of no-theme; sed -i '/^Source/d' "$tmp/no-theme/docs/demo/a.tape"; expect_fail no-theme
 case_of real-home; sed -i '/PIGGY_HOME/d' "$tmp/real-home/docs/demo/a.tape"; expect_fail real-home
+case_of dead-card; sed -i 's|link: /page|link: /nope|' "$tmp/dead-card/docs/index.md"; expect_fail dead-card
+case_of no-frame; sed -i 's|pixel-frame|plain|' "$tmp/no-frame/docs/index.md"; expect_fail no-frame
 echo ok
