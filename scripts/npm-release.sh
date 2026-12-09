@@ -54,7 +54,7 @@ publish() {
     echo "dry run: $name@$version ($disttag)"
     (cd "$dir" && npm publish --dry-run --access public --tag "$disttag") || fail "dry-run publish of $name"
   elif npm view "$name@$version" version >/dev/null 2>&1; then
-    echo "$name@$version already published, skipping"
+    echo "NOTICE: $name@$version is already published; skipping it (a rerun after a partial release). Check that every package is published: npm view <name>@$version" >&2
   else
     (cd "$dir" && npm publish --provenance --access public --tag "$disttag") || fail "publish of $name"
   fi

@@ -45,7 +45,7 @@ const c = process.argv[1];
 const m = c.match(/^"([^"]+)"/);
 console.log(m ? m[1] : c.replace(/ (hook|reset).*$/, ""));
 ' "$cmd")"
-case "$registered" in *node_modules*|*_npx*) fail "hook points into node_modules or the npx cache: $registered" ;; esac
+case "$(printf %s "$registered" | tr '\\' /)" in *node_modules*|*_npx*) fail "hook points into node_modules or the npx cache: $registered" ;; esac
 [ -f "$registered" ] || fail "registered binary does not exist: $registered"
 "$registered" version >/dev/null || fail "registered binary does not run: $registered version"
 echo "npx test ok"
