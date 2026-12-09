@@ -247,7 +247,8 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
     if remove {
-        if let Some(p) = own_path() {
+        let installed = bin_dir().map(|d| d.join(format!("piggybank{}", std::env::consts::EXE_SUFFIX))).filter(|p| p.exists());
+        if let Some(p) = installed.or_else(|| own_path().filter(|p| !in_node_modules(p))) {
             println!("binary  left in place at {} (remove it yourself if you want it gone)", p.display());
         }
     } else {

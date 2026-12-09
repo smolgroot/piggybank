@@ -179,7 +179,8 @@ fn remove_unhooks_prints_binary_path_and_keeps_it() {
     let copied = dest.join(format!("piggybank{}", std::env::consts::EXE_SUFFIX));
     let (out, _) = run_init(&bin, &h, &dest, "", &["claude", "--remove"]);
     assert!(copied.exists());
-    assert!(out.contains(bin.canonicalize().unwrap().to_str().unwrap()), "{out}");
+    assert!(out.contains(copied.to_str().unwrap()), "{out}");
+    assert!(!out.contains("node_modules"), "{out}");
     let v: Value = serde_json::from_str(&std::fs::read_to_string(h.join(".claude/settings.json")).unwrap()).unwrap();
     assert!(!v.to_string().contains("piggybank"), "{v}");
 }
