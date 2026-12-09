@@ -5,6 +5,7 @@ use crate::store::home_dir;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const SKILL: &str = include_str!("../skills/piggybank/SKILL.md");
 
@@ -14,12 +15,47 @@ fn is_ours(cmd: &str) -> bool {
         .any(|p| cmd.contains(p))
 }
 
+static INSTALLED: OnceLock<String> = OnceLock::new();
+
 fn exe() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "piggybank".into())
+    if let Some(p) = INSTALLED.get() {
+        return p.clone();
+    }
+    own_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|| "piggybank".into())
+}
+
+fn own_path() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())
+}
+
+fn in_node_modules(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str() == "node_modules")
+}
+
+/// Where `install.sh` puts the binary: `PIGGY_BIN_DIR`, else `~/.local/bin`
+/// (`%LOCALAPPDATA%\piggybank\bin` on Windows).
+fn bin_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("PIGGY_BIN_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    if cfg!(windows) {
+        let l = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| home_dir().map(|h| h.join("AppData").join("Local")))?;
+        return Some(l.join("piggybank").join("bin"));
+    }
+    home_dir().map(|h| h.join(".local").join("bin"))
+}
+
+/// Run from node_modules (npm / npx), the binary's own path will vanish: copy it to a
+/// stable directory and register that copy instead (ADR-0003).
+fn copy_out_of_node_modules() -> Result<(), String> {
+    let Some(me) = own_path().filter(|p| in_node_modules(p)) else { return Ok(()) };
+    let dir = bin_dir().ok_or("no HOME")?;
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let dest = dir.join(format!("piggybank{}", std::env::consts::EXE_SUFFIX));
+    fs::copy(&me, &dest).map_err(|e| format!("cannot copy to {}: {e}", dest.display()))?;
+    println!("binary  copied -> {}", dest.display());
+    let _ = INSTALLED.set(dest.canonicalize().unwrap_or(dest).to_string_lossy().into_owned());
+    Ok(())
 }
 
 fn quoted(exe: &str, args: &str) -> String {
@@ -167,6 +203,12 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    if !remove {
+        if let Err(e) = copy_out_of_node_modules() {
+            eprintln!("piggybank: {e}");
+            return 1;
+        }
+    }
     let mut code = 0;
     for (on, f) in [(do_claude, claude as fn(bool, bool) -> Result<(), String>), (do_copilot, copilot)] {
         if on {
