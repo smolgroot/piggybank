@@ -1,0 +1,32 @@
+#!/bin/sh
+# Tests scripts/check-docs.sh: it passes on the real tree and fails on a fixture that breaks each rule.
+set -eu
+cd "$(dirname "$0")/.."
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+sh scripts/check-docs.sh . >/dev/null || { echo "real tree should pass" >&2; exit 1; }
+
+# A minimal passing tree; each case copies it and breaks one rule.
+good="$tmp/good"
+mkdir -p "$good/docs/demo" "$good/docs/public" "$good/docs/.vitepress/theme"
+printf '# x\n\n## Language\n\n**Marker**:\nA pointer.\n\n**Run**:\nA block.\n' > "$good/GLOSSARY.md"
+printf 'Output docs/demo/a.gif\n' > "$good/docs/demo/a.tape"
+printf 'GIF89a' > "$good/docs/demo/a.gif"
+printf 'GIF89a' > "$good/docs/public/b.gif"
+printf -- '---\nlayout: home\n---\nYour AI pays once.\n![a](/b.gif)\n' > "$good/docs/index.md"
+printf '![a](./demo/a.gif)\n' > "$good/docs/page.md"
+printf '.a { border-radius: 0; }\n.b { border-radius: 0px 0 0 0; }\n' > "$good/docs/.vitepress/theme/style.css"
+sh scripts/check-docs.sh "$good" >/dev/null || { echo "good fixture should pass" >&2; exit 1; }
+
+expect_fail() {
+  name="$1"
+  if sh scripts/check-docs.sh "$tmp/$name" >/dev/null 2>&1; then echo "$name should fail" >&2; exit 1; fi
+}
+case_of() { rm -rf "${tmp:?}/$1"; cp -R "$good" "$tmp/$1"; }
+
+case_of tape-without-gif; rm "$tmp/tape-without-gif/docs/demo/a.gif"; expect_fail tape-without-gif
+case_of missing-gif; printf '![x](/nope.gif)\n' >> "$tmp/missing-gif/docs/page.md"; expect_fail missing-gif
+case_of rounded; printf '.c { border-radius: 4px; }\n' >> "$tmp/rounded/docs/.vitepress/theme/style.css"; expect_fail rounded
+case_of jargon; printf 'Each repeat becomes a marker.\n' >> "$tmp/jargon/docs/index.md"; expect_fail jargon
+echo ok

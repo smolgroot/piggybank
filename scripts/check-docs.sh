@@ -1,0 +1,49 @@
+#!/bin/sh
+# Docs rules: every VHS tape has its GIF, every referenced GIF exists, theme corners stay square,
+# and the landing page uses no glossary term.
+# Usage: scripts/check-docs.sh [repo root]
+set -eu
+root="${1:-$(dirname "$0")/..}"
+cd "$root"
+fail=0
+err() { echo "$*" >&2; fail=1; }
+
+# A tape's Output GIF must be committed, unless it is a gitignored by-product.
+for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*'); do
+  for out in $(sed -n 's/^Output[[:space:]]\{1,\}\([^[:space:]]*\.gif\).*/\1/p' "$tape"); do
+    git check-ignore -q "$out" 2>/dev/null && continue
+    [ -f "$out" ] || err "$tape: its GIF $out is not committed"
+  done
+done
+
+# A GIF a page links to must exist: /x.gif is under docs/public, anything else is relative to the page.
+for page in $(find docs README.md -name '*.md' -not -path '*/node_modules/*' 2>/dev/null); do
+  dir="$(dirname "$page")"
+  for ref in $(grep -o '[^]("'"'"'[:space:]=]*\.gif' "$page" | sort -u); do
+    case "$ref" in
+      http*) continue ;;
+      /*) path="docs/public$ref" ;;
+      *) path="$dir/$ref" ;;
+    esac
+    [ -f "$path" ] || err "$page: references missing GIF $ref"
+  done
+done
+
+# Theme stylesheets keep border-radius at 0.
+if [ -d docs/.vitepress/theme ]; then
+  bad="$(find docs/.vitepress/theme -name '*.css' -exec grep -Hn 'border-radius[[:space:]]*:' {} + \
+    | grep -Ev 'border-radius[[:space:]]*:[[:space:]]*(0(px)?[[:space:]]*)+(!important)?[[:space:]]*(;|}|$)' || true)"
+  [ -z "$bad" ] || err "theme sets a non-zero border-radius:
+$bad"
+fi
+
+# The landing page text uses none of the glossary terms (any case); link targets are not text.
+text="$(sed 's/]([^)]*)/]/g; s/^\([[:space:]]*link:\).*/\1/' docs/index.md)"
+terms="$(sed -n 's/^\*\*\([^*]*\)\*\*:.*/\1/p' GLOSSARY.md)"
+jargon="$(echo "$terms" | while IFS= read -r term; do
+  [ -z "$term" ] || echo "$text" | grep -inw -- "$term" | sed "s/^/\"$term\" at line /" || true
+done)"
+[ -z "$jargon" ] || err "docs/index.md uses glossary terms:
+$jargon"
+
+exit "$fail"
