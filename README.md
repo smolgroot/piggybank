@@ -2,9 +2,9 @@
 
 <img src="docs/piggybank-animated.svg" alt="piggybank" width="200">
 
-<h1>Because Re-Sending 4k passing tests is not your Retiring Plan. 🐖</h1>
+<h1>Because Re-Sending 4k passing tests is not your Retiring Plan.</h1>
 
-<p>A Rust PostToolUse hook for your AI harness that trims tool output and cuts real API bills.</p>
+<p>A Rust PostToolUse hook for your AI harness that trims tool output and **cuts real API bills.**</p>
 
 <a href="https://github.com/smolgroot/piggybank/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/smolgroot/piggybank/ci.yml?style=flat-square&label=ci&labelColor=7a4710"></a>
 <a href="https://github.com/smolgroot/piggybank/releases"><img alt="release" src="https://img.shields.io/github/v/release/smolgroot/piggybank?style=flat-square&labelColor=7a4710&color=ee5f86"></a>
