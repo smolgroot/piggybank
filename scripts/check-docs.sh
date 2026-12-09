@@ -35,6 +35,15 @@ if [ -d docs/.vitepress/theme ]; then
     | grep -Ev 'border-radius[[:space:]]*:[[:space:]]*(0(px)?[[:space:]]*)+(!important)?[[:space:]]*(;|}|$)' || true)"
   [ -z "$bad" ] || err "theme sets a non-zero border-radius:
 $bad"
+
+  # Theme assets are self-hosted: no remote URL, and each url(/x) exists under docs/public.
+  remote="$(find docs/.vitepress/theme -name '*.css' -exec grep -HnE 'url\([[:space:]]*["'"'"']?(https?:)?//' {} + || true)"
+  [ -z "$remote" ] || err "theme loads a remote asset:
+$remote"
+  for ref in $(find docs/.vitepress/theme -name '*.css' -exec grep -ho 'url([[:space:]]*["'"'"']\{0,1\}/[^)"'"'"']*' {} + \
+    | sed 's/^url([[:space:]]*["'"'"']\{0,1\}//' | sort -u); do
+    [ -f "docs/public$ref" ] || err "theme references missing asset $ref"
+  done
 fi
 
 # The landing page text uses none of the glossary terms (any case); link targets are not text.
