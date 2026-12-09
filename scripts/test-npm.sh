@@ -17,8 +17,16 @@ stage="$work/stage"
 mkdir -p "$stage"
 cp -R "$here/npm/piggybank" "$stage/main"
 cp -R "$pkgdir" "$stage/plat"
-printf '#!/bin/sh\nif [ "$1" = version ]; then echo "piggybank 0.0.0-test"; exit 0; fi\necho "args: $*"\nexit 7\n' > "$stage/plat/$exe"
-chmod 755 "$stage/plat/$exe"
+if [ "$exe" = piggybank.exe ]; then
+  # Windows cannot run a shell-script stub as .exe, so use the real binary and compare the launcher against it directly.
+  real="$here/target/release/piggybank.exe"
+  [ -f "$real" ] || fail "build the release binary first: $real"
+  cp "$real" "$stage/plat/$exe"
+else
+  # shellcheck disable=SC2016
+  printf '#!/bin/sh\nif [ "$1" = version ]; then echo "piggybank 0.0.0-test"; exit 0; fi\necho "args: $*"\nexit 7\n' > "$stage/plat/$exe"
+  chmod 755 "$stage/plat/$exe"
+fi
 
 mkdir -p "$work/tgz" "$work/prefix" "$work/home"
 export HOME="$work/home" npm_config_cache="$work/cache" npm_config_update_notifier=false
@@ -27,13 +35,23 @@ export HOME="$work/home" npm_config_cache="$work/cache" npm_config_update_notifi
 (cd "$work/prefix" && npm init -y >/dev/null 2>&1 && npm install --no-audit --no-fund "$work"/tgz/*.tgz >/dev/null 2>&1) || fail "npm install of tarballs"
 
 launcher="$work/prefix/node_modules/.bin/piggybank"
-out="$("$launcher" version)" || fail "version exited non-zero"
-[ "$out" = "piggybank 0.0.0-test" ] || fail "version printed: $out"
+if [ "$exe" = piggybank.exe ]; then
+  want="$("$stage/plat/$exe" version)"
+  out="$("$launcher" version)" || fail "version exited non-zero"
+  [ "$out" = "$want" ] || fail "version printed: $out, wanted: $want"
+  rc=0; want_rc=0
+  "$stage/plat/$exe" show nonexistent-id >/dev/null 2>&1 || want_rc=$?
+  "$launcher" show nonexistent-id >/dev/null 2>&1 || rc=$?
+  [ "$rc" = "$want_rc" ] || fail "exit code not passed through, got $rc, wanted $want_rc"
+else
+  out="$("$launcher" version)" || fail "version exited non-zero"
+  [ "$out" = "piggybank 0.0.0-test" ] || fail "version printed: $out"
 
-rc=0
-out="$("$launcher" show abc --flag)" || rc=$?
-[ "$rc" = 7 ] || fail "exit code not passed through, got $rc"
-[ "$out" = "args: show abc --flag" ] || fail "arguments not passed through: $out"
+  rc=0
+  out="$("$launcher" show abc --flag)" || rc=$?
+  [ "$rc" = 7 ] || fail "exit code not passed through, got $rc"
+  [ "$out" = "args: show abc --flag" ] || fail "arguments not passed through: $out"
+fi
 
 rm -rf "$work/prefix/node_modules/@smolgroot/piggybank-$plat"
 rc=0

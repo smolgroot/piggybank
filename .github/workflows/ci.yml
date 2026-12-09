@@ -16,8 +16,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: sh scripts/test-npm.sh
       - run: cargo build --release
+      - run: sh scripts/test-npm.sh
       - run: sh scripts/test-npx.sh
   speed:
     runs-on: ubuntu-latest
