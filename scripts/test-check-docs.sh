@@ -11,7 +11,8 @@ sh scripts/check-docs.sh . >/dev/null || { echo "real tree should pass" >&2; exi
 good="$tmp/good"
 mkdir -p "$good/docs/demo" "$good/docs/public" "$good/docs/.vitepress/theme"
 printf '# x\n\n## Language\n\n**Marker**:\nA pointer.\n\n**Run**:\nA block.\n' > "$good/GLOSSARY.md"
-printf 'Output docs/demo/a.gif\n' > "$good/docs/demo/a.tape"
+printf 'Set Theme { "name": "piggy" }\n' > "$good/docs/demo/theme.tape"
+printf 'Output docs/demo/a.gif\nSource docs/demo/theme.tape\nType "export PIGGY_HOME=$(mktemp -d)"\n' > "$good/docs/demo/a.tape"
 printf 'GIF89a' > "$good/docs/demo/a.gif"
 printf 'GIF89a' > "$good/docs/public/b.gif"
 printf -- '---\nlayout: home\n---\nYour AI pays once.\n![a](/b.gif)\n' > "$good/docs/index.md"
@@ -29,4 +30,7 @@ case_of tape-without-gif; rm "$tmp/tape-without-gif/docs/demo/a.gif"; expect_fai
 case_of missing-gif; printf '![x](/nope.gif)\n' >> "$tmp/missing-gif/docs/page.md"; expect_fail missing-gif
 case_of rounded; printf '.c { border-radius: 4px; }\n' >> "$tmp/rounded/docs/.vitepress/theme/style.css"; expect_fail rounded
 case_of jargon; printf 'Each repeat becomes a marker.\n' >> "$tmp/jargon/docs/index.md"; expect_fail jargon
+case_of own-theme; printf 'Set Theme "Dracula"\n' >> "$tmp/own-theme/docs/demo/a.tape"; expect_fail own-theme
+case_of no-theme; sed -i '/^Source/d' "$tmp/no-theme/docs/demo/a.tape"; expect_fail no-theme
+case_of real-home; sed -i '/PIGGY_HOME/d' "$tmp/real-home/docs/demo/a.tape"; expect_fail real-home
 echo ok
