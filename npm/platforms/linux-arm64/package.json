@@ -1,0 +1,17 @@
+{
+  "name": "@smolgroot/piggybank-linux-arm64",
+  "version": "0.0.0",
+  "description": "piggybank binary for linux-arm64",
+  "license": "MIT",
+  "repository": "github:smolgroot/piggybank",
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "piggybank",
+    "piggybank.exe"
+  ]
+}
