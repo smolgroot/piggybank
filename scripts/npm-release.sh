@@ -10,10 +10,12 @@ fail() { echo "npm release failed: $*" >&2; exit 1; }
 sha() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 version="${tag#v}"
-cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$here/Cargo.toml" | head -n 1)"
+# CARGO_TOML lets the dry-run workflow check a tag's Cargo.toml while running this tree's script.
+cargo_version="$(sed -n 's/^version = "\(.*\)"/\1/p' "${CARGO_TOML:-$here/Cargo.toml}" | head -n 1)"
 [ "$version" = "$cargo_version" ] || fail "tag $tag does not match Cargo version $cargo_version"
 
 # The first npm release goes to next for a manual check; every later release is latest.
+# Delete this special case once 0.1.2 is promoted to latest.
 if [ "$version" = "0.1.2" ]; then disttag=next; else disttag=latest; fi
 
 work="$(mktemp -d)"

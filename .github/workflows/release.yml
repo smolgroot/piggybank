@@ -53,6 +53,8 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      # Trusted publishing needs npm 11.5.1 or newer; do not rely on what Node ships.
+      - run: npm install -g npm@latest
       - name: Download release assets
         run: gh release download "$GITHUB_REF_NAME" --dir assets
         env:
