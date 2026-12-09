@@ -1,0 +1,28 @@
+name: npm-dry-run
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to verify and dry-run publish, e.g. v0.1.1
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  dry-run:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Download release assets
+        run: gh release download "$TAG" --dir assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+      - run: sh scripts/npm-release.sh "$TAG" assets --dry-run
+        env:
+          TAG: ${{ inputs.tag }}

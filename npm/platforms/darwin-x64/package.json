@@ -1,0 +1,17 @@
+{
+  "name": "@smolgroot/piggybank-darwin-x64",
+  "version": "0.0.0",
+  "description": "piggybank binary for darwin-x64",
+  "license": "MIT",
+  "repository": "github:smolgroot/piggybank",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "files": [
+    "piggybank",
+    "piggybank.exe"
+  ]
+}

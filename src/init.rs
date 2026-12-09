@@ -14,12 +14,111 @@ fn is_ours(cmd: &str) -> bool {
         .any(|p| cmd.contains(p))
 }
 
-fn exe() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.canonicalize().ok())
-        .map(|p| p.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "piggybank".into())
+/// The binary name on this OS.
+fn exe_name() -> String {
+    format!("piggybank{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// The path the hook commands register: the copy made by `copy_out_of_node_modules` if any,
+/// else this binary.
+fn registered_exe(copied: Option<String>) -> String {
+    copied.or_else(|| own_path().map(|p| p.to_string_lossy().into_owned())).unwrap_or_else(|| "piggybank".into())
+}
+
+fn own_path() -> Option<PathBuf> {
+    std::env::current_exe().ok().and_then(|p| p.canonicalize().ok())
+}
+
+fn in_node_modules(p: &Path) -> bool {
+    p.components().any(|c| c.as_os_str() == "node_modules")
+}
+
+/// Where `install.sh` puts the binary: `PIGGY_BIN_DIR`, else `~/.local/bin`
+/// (`%LOCALAPPDATA%\piggybank\bin` on Windows).
+fn bin_dir() -> Option<PathBuf> {
+    if let Some(d) = std::env::var_os("PIGGY_BIN_DIR").filter(|d| !d.is_empty()) {
+        return Some(PathBuf::from(d));
+    }
+    if cfg!(windows) {
+        let l = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).or_else(|| home_dir().map(|h| h.join("AppData").join("Local")))?;
+        return Some(l.join("piggybank").join("bin"));
+    }
+    home_dir().map(|h| h.join(".local").join("bin"))
+}
+
+/// The version an existing binary reports, if it exists and runs.
+fn installed_version(p: &Path) -> Option<String> {
+    if !p.exists() {
+        return None;
+    }
+    let out = std::process::Command::new(p).arg("version").output().ok()?;
+    let s = String::from_utf8_lossy(&out.stdout);
+    Some(s.trim().trim_start_matches("piggybank").trim().to_string()).filter(|v| !v.is_empty()).or(Some("unknown".into()))
+}
+
+/// Writes a temporary file beside `dest` and renames it into place, so a concurrent hook
+/// call never runs a half-written binary. Windows cannot replace a running executable, so
+/// the old file is moved aside first.
+fn replace_binary(src: &Path, dest: &Path) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("cannot copy to {}: {e}", dest.display());
+    let tmp = dest.with_extension(format!("tmp{}", std::process::id()));
+    fs::copy(src, &tmp).map_err(err)?;
+    if cfg!(windows) && dest.exists() {
+        let aside = dest.with_extension("old");
+        let _ = fs::remove_file(&aside);
+        if let Err(e) = fs::rename(dest, &aside) {
+            let _ = fs::remove_file(&tmp);
+            return Err(err(e));
+        }
+        return match fs::rename(&tmp, dest) {
+            Ok(()) => {
+                let _ = fs::remove_file(&aside);
+                Ok(())
+            }
+            Err(e) => {
+                let _ = fs::remove_file(&tmp);
+                let _ = fs::rename(&aside, dest);
+                Err(err(e))
+            }
+        };
+    }
+    fs::rename(&tmp, dest).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        err(e)
+    })
+}
+
+/// Trailing separators ignored; case-insensitive on Windows.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = p.components().collect::<PathBuf>().to_string_lossy().into_owned();
+        if cfg!(windows) { s.to_lowercase() } else { s }
+    };
+    norm(a) == norm(b)
+}
+
+fn warn_if_off_path(dir: &Path) {
+    let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| same_dir(&d, dir)));
+    if !on_path {
+        println!("warning: add {} to your PATH so the agent can run `piggybank show`", dir.display());
+    }
+}
+
+/// Run from node_modules (npm / npx), the binary's own path will vanish: copy it to a
+/// stable directory and register that copy instead (ADR-0003).
+fn copy_out_of_node_modules() -> Result<Option<String>, String> {
+    let Some(me) = own_path().filter(|p| in_node_modules(p)) else { return Ok(None) };
+    let dir = bin_dir().ok_or("no HOME")?;
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+    let dest = dir.join(exe_name());
+    let old = installed_version(&dest);
+    replace_binary(&me, &dest)?;
+    match old {
+        Some(o) => println!("binary  {o} -> {} at {}", env!("CARGO_PKG_VERSION"), dest.display()),
+        None => println!("binary  copied -> {}", dest.display()),
+    }
+    warn_if_off_path(&dir);
+    Ok(Some(dest.canonicalize().unwrap_or(dest).to_string_lossy().into_owned()))
 }
 
 fn quoted(exe: &str, args: &str) -> String {
@@ -69,7 +168,7 @@ fn base(project: bool) -> Result<PathBuf, String> {
     }
 }
 
-fn claude(project: bool, remove: bool) -> Result<(), String> {
+fn claude(project: bool, remove: bool, exe: &str) -> Result<(), String> {
     let root = base(project)?.join(".claude");
     let path = root.join("settings.json");
     let mut v = read_json(&path)?;
@@ -82,13 +181,12 @@ fn claude(project: bool, remove: bool) -> Result<(), String> {
         .entry("hooks")
         .or_insert_with(|| json!({}));
     let hooks = hooks.as_object_mut().ok_or("settings.hooks is not an object")?;
-    let exe = exe();
     let wanted = [
         // No matcher: every call must be logged, or `bill` reports it as never ran.
         // Which outputs may change is decided in the hook.
-        ("PostToolUse", "", quoted(&exe, "hook")),
+        ("PostToolUse", "", quoted(exe, "hook")),
         // Compaction drops the originals from context: forget them so we never point at nothing.
-        ("PreCompact", "", quoted(&exe, "reset --hook")),
+        ("PreCompact", "", quoted(exe, "reset --hook")),
     ];
     for (event, matcher, cmd) in wanted {
         let arr = hooks.entry(event).or_insert_with(|| json!([]));
@@ -115,7 +213,7 @@ fn claude(project: bool, remove: bool) -> Result<(), String> {
     Ok(())
 }
 
-fn copilot(project: bool, remove: bool) -> Result<(), String> {
+fn copilot(project: bool, remove: bool, exe: &str) -> Result<(), String> {
     let (hooks_dir, skills_dir) = if project {
         let b = base(true)?;
         (b.join(".github").join("hooks"), b.join(".github").join("skills"))
@@ -130,7 +228,7 @@ fn copilot(project: bool, remove: bool) -> Result<(), String> {
     if remove {
         let _ = fs::remove_file(&path);
     } else {
-        let cmd = quoted(&exe(), "hook");
+        let cmd = quoted(exe, "hook");
         let v = json!({
             "version": 1,
             "hooks": { "postToolUse": [
@@ -167,10 +265,28 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
+    let mut copied = None;
+    if remove {
+        // Only a node_modules run has a copy we made; say where it is, if it is still there.
+        if own_path().is_some_and(|p| in_node_modules(&p)) {
+            if let Some(p) = bin_dir().map(|d| d.join(exe_name())).filter(|p| p.exists()) {
+                println!("binary  left in place at {} (remove it yourself if you want it gone)", p.display());
+            }
+        }
+    } else {
+        match copy_out_of_node_modules() {
+            Ok(c) => copied = c,
+            Err(e) => {
+                eprintln!("piggybank: {e}");
+                return 1;
+            }
+        }
+    }
+    let exe = registered_exe(copied);
     let mut code = 0;
-    for (on, f) in [(do_claude, claude as fn(bool, bool) -> Result<(), String>), (do_copilot, copilot)] {
+    for (on, f) in [(do_claude, claude as fn(bool, bool, &str) -> Result<(), String>), (do_copilot, copilot)] {
         if on {
-            if let Err(e) = f(project, remove) {
+            if let Err(e) = f(project, remove, &exe) {
                 eprintln!("piggybank: {e}");
                 code = 1;
             }
