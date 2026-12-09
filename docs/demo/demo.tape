@@ -26,7 +26,8 @@ Type "sh docs/demo/fixture.sh | piggybank filter" Enter
 Sleep 4s
 
 Hide
-Type "ID=$(sh docs/demo/fixture.sh | piggybank filter | grep -o 'oink#[0-9a-f]*' | head -1 | cut -d# -f2) && clear" Enter
+# The id comes from a throwaway state dir so it doesn't add calls to the stats shown below.
+Type "ID=$(export PIGGY_HOME=$(mktemp -d); for i in 1 2; do sh docs/demo/fixture.sh | piggybank filter; done | grep -o 'oink#[0-9a-f]*' | head -1 | cut -d# -f2) && clear" Enter
 Show
 
 Type "# The Original comes back byte for byte" Enter
