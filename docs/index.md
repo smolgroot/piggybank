@@ -2,6 +2,9 @@
 layout: home
 hero:
   name: piggybank
+  image:
+    src: /piggybank-animated.svg
+    alt: piggybank
   tagline: Agents pay twice for repeated tool output. piggybank swaps each repeat for a one-line Marker.
   actions:
     - theme: brand

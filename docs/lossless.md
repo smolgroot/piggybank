@@ -7,3 +7,5 @@ The Original is stored locally before anything is changed. For a whole-output **
 `piggybank reset --all` deletes the stored Originals, after which old ids no longer resolve.
 
 The hook **fails open**: bad input, an unknown payload or an error means no output, so your agent sees the tool's own result. Input that isn't valid UTF-8 or JSON is passed through unchanged.
+
+![piggybank show returns the Original](/shots/show.png)

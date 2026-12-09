@@ -16,4 +16,8 @@ A Marker looks like this:
 [oink#3fa91c02d1: identical to earlier output of Bash `cargo test`, already in context. Full text: `piggybank show 3fa91c02d1`]
 ```
 
+Here is the same thing live: the first run passes through, the identical second run becomes one Marker.
+
+![A repeated output becomes one Marker](/shots/marker.png)
+
 See [Lossless](./lossless) for what `piggybank show` returns, [Sessions](./sessions) for when piggybank forgets, and [Safety rails](./safety-rails) for what is never changed.

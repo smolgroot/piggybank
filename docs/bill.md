@@ -8,4 +8,8 @@ piggybank bill path/to/<id>.jsonl     # chosen transcripts
 piggybank bill --price 3,3.75,0.30,15 # input, cache-write, cache-read, output per 1M tokens
 ```
 
+Run on a small sample transcript, it looks like this:
+
+![piggybank bill on a sample transcript](/shots/bill.png)
+
 For each conversation it also lists calls that succeeded but are missing from the hook log (`never ran`). Failed and denied calls are left out, because Claude Code doesn't send them to `PostToolUse`.

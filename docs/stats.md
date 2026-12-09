@@ -9,4 +9,6 @@ hits            311
 bytes in/out    9800000 -> 6100000
 ```
 
+![piggybank stats](/shots/stats.png)
+
 This is hook activity only, not a savings claim: it counts bytes, not billed tokens.

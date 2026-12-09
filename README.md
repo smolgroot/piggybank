@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/piggybank-animated.svg" alt="piggybank" width="200">
+<img src="docs/public/piggybank-animated.svg" alt="piggybank" width="200">
 
 <h1>Because Re-Sending 4k passing tests is not your Retiring Plan.</h1>
 

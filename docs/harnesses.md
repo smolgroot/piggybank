@@ -12,4 +12,6 @@
 
 `piggybank init claude|copilot|all|auto [--project] [--remove]` sets up a harness by hand (`auto` picks whichever of `~/.claude` and `~/.copilot` exists). It also installs a short skill that explains **Markers** to the agent. It is safe to rerun and backs up a JSON file before changing it; a settings file it can't parse is left alone with an error. `--remove` undoes it. `--project` writes to `.claude/` or `.github/` in the current directory. The hook command holds the absolute path of your `piggybank` binary, so teammates sharing those files need it at the same path.
 
+![piggybank init in a project](/shots/init.png)
+
 The install script runs `init` for you; see [Configuration](./configuration) for the installer variables.

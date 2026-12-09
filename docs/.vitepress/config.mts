@@ -6,17 +6,31 @@ export default defineConfig({
   base: '/piggybank/',
   srcExclude: ['adr/**', 'agents/**'],
   // Dead links fail the build by default, so ignoreDeadLinks is left unset.
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/piggybank/piggybank-animated.svg' }]],
   themeConfig: {
-    nav: [
-      { text: 'How it works', link: '/how-it-works' },
-      { text: 'Lossless', link: '/lossless' },
-      { text: 'Sessions', link: '/sessions' },
-      { text: 'Harnesses', link: '/harnesses' },
-      { text: 'Safety rails', link: '/safety-rails' },
-      { text: 'Configuration', link: '/configuration' },
-      { text: 'stats', link: '/stats' },
-      { text: 'bill', link: '/bill' },
-      { text: 'Build', link: '/build' },
+    logo: '/piggybank-animated.svg',
+    nav: [{ text: 'GitHub', link: 'https://github.com/smolgroot/piggybank' }],
+    sidebar: [
+      {
+        text: 'Understand',
+        items: [
+          { text: 'How it works', link: '/how-it-works' },
+          { text: 'Lossless', link: '/lossless' },
+          { text: 'Sessions', link: '/sessions' },
+          { text: 'Safety rails', link: '/safety-rails' },
+        ],
+      },
+      {
+        text: 'Use it',
+        items: [
+          { text: 'Harnesses', link: '/harnesses' },
+          { text: 'Configuration', link: '/configuration' },
+          { text: 'stats', link: '/stats' },
+          { text: 'bill', link: '/bill' },
+        ],
+      },
+      { text: 'Contribute', items: [{ text: 'Build', link: '/build' }] },
     ],
+    socialLinks: [{ icon: 'github', link: 'https://github.com/smolgroot/piggybank' }],
   },
 })
