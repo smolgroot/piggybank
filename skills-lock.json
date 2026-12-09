@@ -1,8 +1,8 @@
 {
   "skills": {
     "piggybank": {
-      "commit": "830e6a8bced8e5250962c3ce81801f4f84a8436a",
-      "computedHash": "8c24e6c990ed96fa405f38080f4ca9f3ade1947a703fc36b89ac13d84a70bbec",
+      "commit": "80b6693f7c56b5c8c79d853c95ce7e42e6302faf",
+      "computedHash": "b2f70e10353bc839201753df8fc16349147624ebabb0f6bc422e85c615e107f9",
       "skillPath": "skills/piggybank/SKILL.md",
       "source": "smolgroot/piggybank",
       "sourceType": "github"
