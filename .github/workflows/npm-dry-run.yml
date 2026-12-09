@@ -12,12 +12,19 @@ jobs:
   dry-run:
     runs-on: ubuntu-latest
     steps:
+      # Run this branch's script, not the tag's: older tags (v0.1.1) predate it.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+          fetch-tags: true
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm install -g npm@latest
+      - name: Read the tag's Cargo version
+        run: git show "$TAG:Cargo.toml" > "$RUNNER_TEMP/Cargo.toml"
+        env:
+          TAG: ${{ inputs.tag }}
       - name: Download release assets
         run: gh release download "$TAG" --dir assets
         env:
@@ -26,3 +33,4 @@ jobs:
       - run: sh scripts/npm-release.sh "$TAG" assets --dry-run
         env:
           TAG: ${{ inputs.tag }}
+          CARGO_TOML: ${{ runner.temp }}/Cargo.toml
