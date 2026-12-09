@@ -10,4 +10,6 @@ bad="$(grep -rn 'set_var("PIGGY_HOME"' src tests | grep -v '^src/dedup.rs:' || t
 cargo clippy --release -- -D warnings
 cargo test --release
 case "$(uname -s)" in Linux|Darwin) sh scripts/test-install.sh ;; esac
-if command -v shellcheck >/dev/null 2>&1; then shellcheck install.sh scripts/check scripts/test-install.sh; fi
+sh scripts/check-readme.sh
+sh scripts/test-check-readme.sh
+if command -v shellcheck >/dev/null 2>&1; then shellcheck install.sh scripts/check scripts/test-install.sh scripts/check-readme.sh scripts/test-check-readme.sh; fi
