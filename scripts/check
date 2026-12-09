@@ -11,6 +11,7 @@ cargo clippy --release -- -D warnings
 cargo test --release
 case "$(uname -s)" in Linux|Darwin) sh scripts/test-install.sh ;; esac
 if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1; then sh scripts/test-npm.sh; else echo "skipping scripts/test-npm.sh: node or npm not on PATH"; fi
+if command -v node >/dev/null 2>&1 && command -v npm >/dev/null 2>&1 && command -v zip >/dev/null 2>&1; then sh scripts/test-npm-release.sh; else echo "skipping scripts/test-npm-release.sh: node, npm or zip not on PATH"; fi
 sh scripts/check-readme.sh
 sh scripts/test-check-readme.sh
-if command -v shellcheck >/dev/null 2>&1; then shellcheck install.sh scripts/check scripts/test-install.sh scripts/test-npm.sh scripts/check-readme.sh scripts/test-check-readme.sh; fi
+if command -v shellcheck >/dev/null 2>&1; then shellcheck install.sh scripts/check scripts/test-install.sh scripts/test-npm.sh scripts/npm-release.sh scripts/test-npm-release.sh scripts/check-readme.sh scripts/test-check-readme.sh; fi

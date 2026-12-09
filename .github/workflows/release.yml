@@ -38,3 +38,23 @@ jobs:
           archive: piggybank-$target
           checksum: sha256
           token: ${{ secrets.GITHUB_TOKEN }}
+
+  npm:
+    # Rerun this job on its own if npm fails; it never touches the GitHub release.
+    needs: upload
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Download release assets
+        run: gh release download "$GITHUB_REF_NAME" --dir assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - run: sh scripts/npm-release.sh "$GITHUB_REF_NAME" assets
