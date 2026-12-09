@@ -6,9 +6,11 @@
 
 <p>A Rust PostToolUse hook for your AI harness that trims tool output and **cuts real API bills.**</p>
 
-<a href="https://github.com/smolgroot/piggybank/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/smolgroot/piggybank/ci.yml?style=flat-square&label=ci&labelColor=7a4710"></a>
-<a href="https://github.com/smolgroot/piggybank/releases"><img alt="release" src="https://img.shields.io/github/v/release/smolgroot/piggybank?style=flat-square&labelColor=7a4710&color=ee5f86"></a>
-<a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-ffc93c?style=flat-square&labelColor=7a4710"></a>
+<a href="https://github.com/smolgroot/piggybank/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/smolgroot/piggybank/ci.yml?style=flat-square&label=ci&labelColor=000000"></a>
+<a href="https://github.com/smolgroot/piggybank/releases"><img alt="release" src="https://img.shields.io/github/v/release/smolgroot/piggybank?style=flat-square&labelColor=000000&color=ee5f86"></a>
+<a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-ee5f86?style=flat-square&labelColor=000000"></a>
+<a href="https://skills.sh/smolgroot/piggybank/piggybank"><img alt="skills.sh" src="https://img.shields.io/badge/skills.sh-piggybank-ee5f86?style=flat-square&logo=vercel&logoColor=white&labelColor=000000"></a>
+<a href="https://crates.io/crates/piggybank"><img alt="crates.io" src="https://img.shields.io/badge/crates.io-piggybank-ee5f86?style=flat-square&logo=rust&logoColor=white&labelColor=000000"></a>
 
 </div>
 
