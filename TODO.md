@@ -62,7 +62,9 @@ never add turns, because every extra turn re-reads the whole context and writes 
 
 ## Release
 - [ ] Check that `piggybank` is free on crates.io, npm and Homebrew
+      (crates.io free on 2026-12-09, not yet published; Homebrew not checked)
 - [ ] Create the GitHub repo, run CI, tag v0.1.0, test `curl | sh` against the real release
+      (released 2026-12-09; installer tested on Linux x86_64, macOS still to test)
 - [ ] Windows installer (`install.ps1`)
 - [ ] **npm wrapper** `piggybank` (free on 2026-12-08, also `@smolgroot/piggybank`): a thin real
       package, not a placeholder. One package per platform holding the binary, picked through

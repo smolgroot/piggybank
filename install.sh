@@ -41,13 +41,13 @@ trap 'rm -rf "$tmp"' EXIT INT TERM
 say "downloading $asset ($VERSION)"
 fetch "$base/$asset" "$tmp/$asset" || die "download failed: $base/$asset"
 
-if fetch "$base/$asset.sha256" "$tmp/sum" 2>/dev/null; then
-  want="$(cut -d' ' -f1 < "$tmp/sum")"
-  if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$tmp/$asset" | cut -d' ' -f1)"
-  else got="$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)"; fi
-  [ "$want" = "$got" ] || die "checksum mismatch for $asset"
-  say "checksum ok"
-fi
+sum="piggybank-$target.sha256"
+fetch "$base/$sum" "$tmp/sum" || die "download failed: $base/$sum"
+want="$(cut -d' ' -f1 < "$tmp/sum")"
+if command -v sha256sum >/dev/null 2>&1; then got="$(sha256sum "$tmp/$asset" | cut -d' ' -f1)"
+else got="$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)"; fi
+[ "$want" = "$got" ] || die "checksum mismatch for $asset"
+say "checksum ok"
 
 tar -xzf "$tmp/$asset" -C "$tmp"
 mkdir -p "$BIN_DIR"
