@@ -1,14 +1,12 @@
-# Render with: vhs docs/demo/shots.tape   (from the repo root; piggybank on PATH)
+# Render with: scripts/render-gifs.sh   (renders every tape; needs vhs and piggybank on PATH)
 # Writes the PNG screenshots the docs pages use to docs/public/shots/. State goes to a throwaway PIGGY_HOME.
 # shots.gif is a by-product VHS insists on; it is gitignored.
 Output docs/demo/shots.gif
 
-Set Shell "bash"
-Set FontSize 18
+Source docs/demo/theme.tape
+
 Set Width 1200
 Set Height 420
-Set Padding 20
-Set Theme "Catppuccin Mocha"
 Set TypingSpeed 20ms
 
 Hide

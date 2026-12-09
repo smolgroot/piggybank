@@ -16,6 +16,14 @@ for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*'); do
   done
 done
 
+# Every tape but the shared theme sources docs/demo/theme.tape, sets no theme of its own,
+# and keeps its state in a throwaway PIGGY_HOME.
+for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*' -not -path docs/demo/theme.tape); do
+  grep -q '^Source[[:space:]]\{1,\}docs/demo/theme.tape' "$tape" || err "$tape: does not Source docs/demo/theme.tape"
+  ! grep -q '^Set[[:space:]]\{1,\}Theme' "$tape" || err "$tape: sets its own Theme; use docs/demo/theme.tape"
+  grep -q 'PIGGY_HOME=\$(mktemp -d)' "$tape" || err "$tape: does not use a throwaway PIGGY_HOME"
+done
+
 # A GIF a page links to must exist: /x.gif is under docs/public, anything else is relative to the page.
 for page in $(find docs README.md -name '*.md' -not -path '*/node_modules/*' 2>/dev/null); do
   dir="$(dirname "$page")"
