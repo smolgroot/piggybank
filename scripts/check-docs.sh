@@ -1,5 +1,5 @@
 #!/bin/sh
-# Docs rules: every VHS tape has its GIF, every referenced GIF exists, theme corners stay square,
+# Docs rules: every VHS tape has its GIF and a page showing it, every referenced GIF exists, theme corners stay square,
 # the landing page uses no glossary term, its card links resolve, and its GIF is pixel-framed.
 # Usage: scripts/check-docs.sh [repo root]
 set -eu
@@ -13,6 +13,7 @@ for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*'); do
   for out in $(sed -n 's/^Output[[:space:]]\{1,\}\([^[:space:]]*\.gif\).*/\1/p' "$tape"); do
     git check-ignore -q "$out" 2>/dev/null && continue
     [ -f "$out" ] || err "$tape: its GIF $out is not committed"
+    grep -rqF --include='*.md' --exclude-dir=node_modules "$(basename "$out")" docs || err "$tape: no page shows its GIF $out"
   done
 done
 

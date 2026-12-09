@@ -37,4 +37,5 @@ case_of no-theme; sed -i '/^Source/d' "$tmp/no-theme/docs/demo/a.tape"; expect_f
 case_of real-home; sed -i '/PIGGY_HOME/d' "$tmp/real-home/docs/demo/a.tape"; expect_fail real-home
 case_of dead-card; sed -i 's|link: /page|link: /nope|' "$tmp/dead-card/docs/index.md"; expect_fail dead-card
 case_of no-frame; sed -i 's|pixel-frame|plain|' "$tmp/no-frame/docs/index.md"; expect_fail no-frame
+case_of orphan-gif; printf "# x\n" > "$tmp/orphan-gif/docs/page.md"; expect_fail orphan-gif
 echo ok
