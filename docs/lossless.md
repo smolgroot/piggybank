@@ -1,3 +1,9 @@
 # Lossless
 
-Coming soon.
+**Lossless** means that `piggybank show <id>` returns every elided **Original** byte for byte. The reasoning is recorded in [ADR-0001](https://github.com/smolgroot/piggybank/blob/main/docs/adr/0001-lossless-means-original-bytes.md).
+
+The Original is stored locally before anything is changed. For a whole-output, repeated-line or cleanup **Marker**, `show` returns the whole output; for a **Run** Marker, it returns exactly the elided lines.
+
+`piggybank reset --all` deletes the stored Originals, after which old ids no longer resolve.
+
+The hook **fails open**: bad input, an unknown payload or an error means no output, so your agent sees the tool's own result. Input that isn't valid UTF-8 or JSON is passed through unchanged.
