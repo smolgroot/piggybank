@@ -1,12 +1,16 @@
-<!-- Logo placeholder: add the piggybank logo here. -->
+<div align="center">
 
-# Because Re-Sending 4k passing tests is not your Retiring Plan. 🐖
+<img src="docs/piggybank-animated.svg" alt="piggybank" width="200">
 
-> A cache-safe Rust Pre/PostToolUse hook for your AI harness that deduplicates tool output and cuts real API bills.
+<h1>Because Re-Sending 4k passing tests is not your Retiring Plan. 🐖</h1>
 
-[![ci](https://github.com/smolgroot/piggybank/actions/workflows/ci.yml/badge.svg)](https://github.com/smolgroot/piggybank/actions/workflows/ci.yml)
-[![release](https://img.shields.io/github/v/release/smolgroot/piggybank)](https://github.com/smolgroot/piggybank/releases)
-[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+<p>A Rust PostToolUse hook for your AI harness that trims tool output and cuts real API bills.</p>
+
+<a href="https://github.com/smolgroot/piggybank/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/smolgroot/piggybank/ci.yml?style=flat-square&label=ci&labelColor=7a4710"></a>
+<a href="https://github.com/smolgroot/piggybank/releases"><img alt="release" src="https://img.shields.io/github/v/release/smolgroot/piggybank?style=flat-square&labelColor=7a4710&color=ee5f86"></a>
+<a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-ffc93c?style=flat-square&labelColor=7a4710"></a>
+
+</div>
 
 No savings percentage promised: bytes are not billed tokens. Run `piggybank bill` to see what your own conversations cost.
 
