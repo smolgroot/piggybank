@@ -1,10 +1,12 @@
 <!-- Logo placeholder: add the piggybank logo here. -->
 
-# Don't let your agent pay twice. Feed the piggy bank, not the meter. 🐖
+# Because Re-Sending 4k passing tests is not your Retiring Plan. 🐖
+
+> A cache-safe Rust Pre/PostToolUse hook for your AI harness that deduplicates tool output and cuts real API bills.
 
 [![ci](https://github.com/smolgroot/piggybank/actions/workflows/ci.yml/badge.svg)](https://github.com/smolgroot/piggybank/actions/workflows/ci.yml)
 [![release](https://img.shields.io/github/v/release/smolgroot/piggybank)](https://github.com/smolgroot/piggybank/releases)
-[![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 No savings percentage promised: bytes are not billed tokens. Run `piggybank bill` to see what your own conversations cost.
 
@@ -42,4 +44,4 @@ Works with Claude Code and GitHub Copilot (Copilot is experimental).
 
 ## License
 
-MIT OR Apache-2.0
+[MIT](LICENSE)
