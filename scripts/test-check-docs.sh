@@ -28,6 +28,7 @@ case_of() { rm -rf "${tmp:?}/$1"; cp -R "$good" "$tmp/$1"; }
 
 case_of tape-without-gif; rm "$tmp/tape-without-gif/docs/demo/a.gif"; expect_fail tape-without-gif
 case_of missing-gif; printf '![x](/nope.gif)\n' >> "$tmp/missing-gif/docs/page.md"; expect_fail missing-gif
+case_of missing-png; printf '![x](/shots/nope.png)\n' >> "$tmp/missing-png/docs/page.md"; expect_fail missing-png
 case_of rounded; printf '.c { border-radius: 4px; }\n' >> "$tmp/rounded/docs/.vitepress/theme/style.css"; expect_fail rounded
 case_of remote-font; printf '@import url("https://fonts.googleapis.com/css2?family=Silkscreen");\n' >> "$tmp/remote-font/docs/.vitepress/theme/style.css"; expect_fail remote-font
 case_of missing-font; printf '@font-face { src: url("/fonts/nope.woff2"); }\n' >> "$tmp/missing-font/docs/.vitepress/theme/style.css"; expect_fail missing-font
