@@ -55,7 +55,11 @@ fn assert_copied_and_runs(cmd: &str, expected_dir: &Path, stdout: &str) {
     let p = hook_exe(cmd);
     assert_eq!(p.parent().unwrap().canonicalize().unwrap(), expected_dir.canonicalize().unwrap(), "{cmd}");
     assert!(Command::new(&p).arg("version").output().unwrap().status.success());
-    assert!(stdout.contains(p.to_str().unwrap()), "init should print where it copied the binary: {stdout}");
+    let printed = stdout
+        .lines()
+        .find_map(|l| l.split_once("copied -> ").map(|(_, rest)| rest.trim()))
+        .unwrap_or_else(|| panic!("init should print where it copied the binary: {stdout}"));
+    assert_eq!(PathBuf::from(printed).canonicalize().unwrap(), p.canonicalize().unwrap(), "{stdout}");
 }
 
 const NM: &str = "proj/node_modules/@smolgroot/piggybank-linux-x64/bin";
