@@ -8,8 +8,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - run: cargo clippy --release -- -D warnings
-      - run: cargo test --release
+      - run: sh scripts/check
   speed:
     runs-on: ubuntu-latest
     steps:

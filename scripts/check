@@ -1,0 +1,13 @@
+#!/bin/sh
+# The one check: what CI runs, and what to run before reporting work done.
+set -eu
+cd "$(dirname "$0")/.."
+
+# PIGGY_HOME is process-wide: only the test_home() lock in src/dedup.rs may set it in-process.
+bad="$(grep -rn 'set_var("PIGGY_HOME"' src tests | grep -v '^src/dedup.rs:' || true)"
+[ -z "$bad" ] || { printf 'set PIGGY_HOME through Command::env, or the test_home() lock:\n%s\n' "$bad" >&2; exit 1; }
+
+cargo clippy --release -- -D warnings
+cargo test --release
+case "$(uname -s)" in Linux|Darwin) sh scripts/test-install.sh ;; esac
+if command -v shellcheck >/dev/null 2>&1; then shellcheck install.sh scripts/check scripts/test-install.sh; fi
