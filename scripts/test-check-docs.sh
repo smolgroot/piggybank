@@ -17,7 +17,7 @@ printf 'GIF89a' > "$good/docs/demo/a.gif"
 printf 'GIF89a' > "$good/docs/public/b.gif"
 printf -- '---\nlayout: home\nfeatures:\n  - title: A\n    link: /page\n---\nYour AI pays once.\n<div class="pixel-frame"><img src="/b.gif"></div>\n' > "$good/docs/index.md"
 printf '![a](./demo/a.gif)\n' > "$good/docs/page.md"
-printf '.a { border-radius: 0; }\n.b { border-radius: 0px 0 0 0; }\n' > "$good/docs/.vitepress/theme/style.css"
+printf '.a { color: red; }\n' > "$good/docs/.vitepress/theme/style.css"
 sh scripts/check-docs.sh "$good" >/dev/null || { echo "good fixture should pass" >&2; exit 1; }
 
 expect_fail() {
@@ -31,8 +31,7 @@ edit() { sed "$2" "$1" > "$1.new" && mv "$1.new" "$1"; }
 case_of tape-without-gif; rm "$tmp/tape-without-gif/docs/demo/a.gif"; expect_fail tape-without-gif
 case_of missing-gif; printf '![x](/nope.gif)\n' >> "$tmp/missing-gif/docs/page.md"; expect_fail missing-gif
 case_of missing-png; printf '![x](/shots/nope.png)\n' >> "$tmp/missing-png/docs/page.md"; expect_fail missing-png
-case_of rounded; printf '.c { border-radius: 4px; }\n' >> "$tmp/rounded/docs/.vitepress/theme/style.css"; expect_fail rounded
-case_of remote-font; printf '@import url("https://fonts.googleapis.com/css2?family=Silkscreen");\n' >> "$tmp/remote-font/docs/.vitepress/theme/style.css"; expect_fail remote-font
+case_of remote-font; printf '@import url("https://fonts.googleapis.com/css2?family=Fredoka");\n' >> "$tmp/remote-font/docs/.vitepress/theme/style.css"; expect_fail remote-font
 case_of missing-font; printf '@font-face { src: url("/fonts/nope.woff2"); }\n' >> "$tmp/missing-font/docs/.vitepress/theme/style.css"; expect_fail missing-font
 case_of jargon; printf 'Each repeat becomes a marker.\n' >> "$tmp/jargon/docs/index.md"; expect_fail jargon
 case_of own-theme; printf 'Set Theme "Dracula"\n' >> "$tmp/own-theme/docs/demo/a.tape"; expect_fail own-theme

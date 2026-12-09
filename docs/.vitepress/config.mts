@@ -6,9 +6,9 @@ export default defineConfig({
   base: '/piggybank/',
   srcExclude: ['adr/**', 'agents/**'],
   // Dead links fail the build by default, so ignoreDeadLinks is left unset.
-  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/piggybank/piggybank-animated.svg' }]],
+  head: [['link', { rel: 'icon', type: 'image/svg+xml', href: '/piggybank/coin.svg' }]],
   themeConfig: {
-    logo: '/piggybank-animated.svg',
+    logo: '/coin.svg',
     nav: [{ text: 'GitHub', link: 'https://github.com/smolgroot/piggybank' }],
     sidebar: [
       {
@@ -37,6 +37,11 @@ export default defineConfig({
       },
       { text: 'Contribute', items: [{ text: 'Build', link: '/build' }] },
     ],
-    socialLinks: [{ icon: 'github', link: 'https://github.com/smolgroot/piggybank' }],
+    socialLinks: [
+      { icon: 'github', link: 'https://github.com/smolgroot/piggybank', ariaLabel: 'GitHub' },
+      { icon: 'rust', link: 'https://crates.io/crates/piggybank', ariaLabel: 'crates.io' },
+      { icon: 'npm', link: 'https://www.npmjs.com/package/@smolgroot/piggybank', ariaLabel: 'npm' },
+      { icon: 'vercel', link: 'https://skills.sh/smolgroot/piggybank/piggybank', ariaLabel: 'skills.sh' },
+    ],
   },
 })

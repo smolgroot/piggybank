@@ -2,7 +2,7 @@
 # Writes docs/public/stats.gif.
 Output docs/public/stats.gif
 
-Set Height 360
+Set Height 504
 Set TypingSpeed 25ms
 Source docs/demo/theme.tape
 

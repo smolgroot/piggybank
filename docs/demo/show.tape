@@ -2,7 +2,7 @@
 # Writes docs/public/show.gif. 
 Output docs/public/show.gif
 
-Set Height 600
+Set Height 840
 Set TypingSpeed 15ms
 Source docs/demo/theme.tape
 

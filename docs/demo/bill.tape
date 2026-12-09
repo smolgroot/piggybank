@@ -2,7 +2,7 @@
 # Writes docs/public/bill.gif from the small sample transcript.
 Output docs/public/bill.gif
 
-Set Height 520
+Set Height 728
 Set TypingSpeed 25ms
 Source docs/demo/theme.tape
 

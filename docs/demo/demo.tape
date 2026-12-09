@@ -2,20 +2,20 @@
 # Writes docs/public/demo.gif. 
 Output docs/public/demo.gif
 
-Set Height 600
-Set TypingSpeed 15ms
+Set Height 840
+Set TypingSpeed 35ms
 Source docs/demo/theme.tape
 
 Type "# First run: the output passes through untouched" Enter
-Sleep 200ms
+Sleep 700ms
 Type "sh docs/demo/fixture.sh | piggybank filter" Enter
-Sleep 2s
+Sleep 4s
 
 Type "clear" Enter
 Type "# Same output again: one [oink#...] Marker" Enter
-Sleep 200ms
+Sleep 700ms
 Type "sh docs/demo/fixture.sh | piggybank filter" Enter
-Sleep 2s
+Sleep 4s
 
 Hide
 # The id comes from a throwaway state dir so it doesn't add calls to the stats shown below.
@@ -24,8 +24,8 @@ Show
 
 Type "# The Original comes back byte for byte" Enter
 Type "piggybank show $ID" Enter
-Sleep 2s
+Sleep 4s
 
 Type "clear" Enter
 Type "piggybank stats" Enter
-Sleep 2s
+Sleep 4s

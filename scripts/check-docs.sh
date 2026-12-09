@@ -1,5 +1,5 @@
 #!/bin/sh
-# Docs rules: every VHS tape has its GIF and a page showing it, every referenced GIF or PNG exists, theme corners stay square,
+# Docs rules: every VHS tape has its GIF and a page showing it, every referenced GIF or PNG exists, theme assets are self-hosted,
 # the landing page uses no glossary term, its card links resolve, and its GIF is pixel-framed.
 # Usage: scripts/check-docs.sh [repo root]
 set -eu
@@ -39,13 +39,7 @@ for page in $(find docs README.md -name '*.md' -not -path '*/node_modules/*' 2>/
   done
 done
 
-# Theme stylesheets keep border-radius at 0.
 if [ -d docs/.vitepress/theme ]; then
-  bad="$(find docs/.vitepress/theme -name '*.css' -exec grep -Hn 'border-radius[[:space:]]*:' {} + \
-    | grep -Ev 'border-radius[[:space:]]*:[[:space:]]*(0(px)?[[:space:]]*)+(!important)?[[:space:]]*(;|}|$)' || true)"
-  [ -z "$bad" ] || err "theme sets a non-zero border-radius:
-$bad"
-
   # Theme assets are self-hosted: no remote URL, and each url(/x) exists under docs/public.
   remote="$(find docs/.vitepress/theme -name '*.css' -exec grep -HnE 'url\([[:space:]]*["'"'"']?(https?:)?//' {} + || true)"
   [ -z "$remote" ] || err "theme loads a remote asset:

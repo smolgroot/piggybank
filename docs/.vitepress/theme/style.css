@@ -1,17 +1,17 @@
-/* Pixel-art theme: the logo's palette, square corners, hard shadows, Silkscreen for display text.
+/* Playful theme: the logo's palette, rounded corners, chunky offset shadows, Fredoka for display text.
    Colors come from docs/public/piggybank-animated.svg. */
 
 @font-face {
-  font-family: 'Silkscreen';
-  font-weight: 400;
+  font-family: 'Fredoka';
+  font-weight: 600;
   font-display: swap;
-  src: url('/fonts/silkscreen-400.woff2') format('woff2');
+  src: url('/fonts/fredoka-600.woff2') format('woff2');
 }
 @font-face {
-  font-family: 'Silkscreen';
+  font-family: 'Fredoka';
   font-weight: 700;
   font-display: swap;
-  src: url('/fonts/silkscreen-700.woff2') format('woff2');
+  src: url('/fonts/fredoka-700.woff2') format('woff2');
 }
 
 :root {
@@ -23,16 +23,12 @@
   --pig-gold: #ffc93c;
   --pig-gold-dark: #d9901c;
   --pig-brown: #7a4710;
-  --pig-night: #3b1d2e;
 
-  --pig-font: 'Silkscreen', ui-monospace, monospace;
+  --pig-font: 'Fredoka', var(--vp-font-family-base);
   --pig-line: var(--pig-brown);
-  --pig-drop: var(--pig-brown);
-  --pig-border: 2px solid var(--pig-line);
-  /* A stepped pixel border: four 3px edges drawn as shadows leave the corners notched,
-     and two offset drops give a stair-stepped shadow under the bottom-right corner. */
-  --pig-shadow: 0 -3px 0 0 var(--pig-line), 0 3px 0 0 var(--pig-line), -3px 0 0 0 var(--pig-line),
-    3px 0 0 0 var(--pig-line), 3px 6px 0 0 var(--pig-drop), 6px 3px 0 0 var(--pig-drop);
+  --pig-radius: 14px;
+  /* A cartoon "sticker" look: a solid outline and a solid drop below, no blur. */
+  --pig-shadow: 0 0 0 2px var(--pig-line), 0 5px 0 2px var(--pig-line);
 
   --vp-c-bg: var(--pig-cream);
   --vp-c-bg-alt: var(--pig-cream-2);
@@ -41,9 +37,9 @@
   --vp-c-text-1: var(--pig-brown);
   --vp-c-text-2: #8f5a22;
   --vp-c-text-3: #a87a45;
-  --vp-c-divider: var(--pig-brown);
-  --vp-c-border: var(--pig-brown);
-  --vp-c-gutter: var(--pig-gold-dark);
+  --vp-c-divider: rgba(122, 71, 16, 0.25);
+  --vp-c-border: rgba(122, 71, 16, 0.4);
+  --vp-c-gutter: rgba(122, 71, 16, 0.15);
 
   --vp-c-brand-1: var(--pig-pink-dark);
   --vp-c-brand-2: var(--pig-pink);
@@ -53,9 +49,10 @@
   --vp-c-default-soft: var(--pig-cream-2);
   --vp-code-bg: var(--pig-cream-2);
   --vp-code-color: var(--pig-pink-dark);
-  --vp-code-block-bg: var(--pig-brown);
-  --vp-code-block-color: var(--pig-cream);
-  --vp-code-copy-code-bg: var(--pig-brown);
+  /* Light code blocks stay near-white: the light syntax theme's token colours need a light background. */
+  --vp-code-block-bg: #fffdf2;
+  --vp-code-block-color: var(--pig-brown);
+  --vp-code-copy-code-bg: var(--pig-cream-2);
 
   --vp-button-brand-bg: var(--pig-pink);
   --vp-button-brand-border: var(--pig-brown);
@@ -74,107 +71,119 @@
   --vp-home-hero-name-color: var(--pig-pink);
   --vp-custom-block-tip-bg: rgba(255, 201, 60, 0.25);
   --vp-custom-block-tip-border: var(--pig-gold-dark);
-  --vp-shadow-1: var(--pig-shadow);
-  --vp-shadow-2: var(--pig-shadow);
-  --vp-shadow-3: var(--pig-shadow);
-  --vp-shadow-4: var(--pig-shadow);
-  --vp-shadow-5: var(--pig-shadow);
 }
 
-/* Night: deep brown backgrounds, same pink and gold. */
+/* Night: warm chocolate browns from the logo's outline colour, same pink and gold. */
 .dark {
-  --pig-line: var(--pig-gold-dark);
-  --pig-drop: #000000;
+  --pig-line: #120b05;
 
-  --vp-c-bg: #2a1620;
-  --vp-c-bg-alt: var(--pig-night);
-  --vp-c-bg-elv: var(--pig-night);
-  --vp-c-bg-soft: #4a2638;
+  --vp-c-bg: #21160d;
+  --vp-c-bg-alt: #2b1d11;
+  --vp-c-bg-elv: #2b1d11;
+  --vp-c-bg-soft: #382616;
   --vp-c-text-1: var(--pig-cream);
   --vp-c-text-2: #f2dca0;
   --vp-c-text-3: #c9a96a;
-  --vp-c-divider: var(--pig-gold-dark);
-  --vp-c-border: var(--pig-gold-dark);
-  --vp-c-gutter: #000000;
+  --vp-c-divider: rgba(255, 244, 196, 0.15);
+  --vp-c-border: rgba(255, 244, 196, 0.25);
+  --vp-c-gutter: #120b05;
 
   --vp-c-brand-1: var(--pig-pink-light);
   --vp-c-brand-2: var(--pig-pink);
   --vp-c-brand-3: var(--pig-pink);
 
-  --vp-c-default-soft: #4a2638;
-  --vp-code-bg: #4a2638;
+  --vp-c-default-soft: #382616;
+  --vp-code-bg: #382616;
   --vp-code-color: var(--pig-gold);
-  --vp-code-block-bg: #1a0d14;
+  --vp-code-block-bg: #170f08;
   --vp-code-block-color: var(--pig-cream);
+  --vp-code-copy-code-bg: #382616;
 
-  --vp-button-brand-border: #000000;
-  --vp-button-brand-hover-border: #000000;
-  --vp-button-alt-border: #000000;
+  --vp-button-brand-border: var(--pig-line);
+  --vp-button-brand-hover-border: var(--pig-line);
+  --vp-button-alt-border: var(--pig-line);
   --vp-button-alt-hover-bg: var(--pig-gold-dark);
-  --vp-button-alt-hover-border: #000000;
+  --vp-button-alt-hover-border: var(--pig-line);
 }
 
-/* Pixel font for headings, nav and buttons only; body and code stay readable. */
+/* Display font for page titles, section headings, the hero, the site title and buttons only. */
 .vp-doc h1,
 .vp-doc h2,
-.vp-doc h3,
 .VPHero .name,
 .VPHero .text,
 .VPNavBarTitle .title,
-.VPNavBarMenuLink,
-.VPSidebarItem.level-0 > .item .text,
 .VPButton,
 .VPFeature .title {
   font-family: var(--pig-font);
+  font-weight: 600;
   letter-spacing: 0;
 }
 
-/* Square everything. */
-*,
-*::before,
-*::after {
-  border-radius: 0 !important;
-}
-
-/* Hard offset shadows and stepped pixel borders. */
+/* Buttons: pill-shaped and bouncy, they press down into their shadow. */
 .VPButton {
+  border-radius: 999px !important;
   border: 0 !important;
   box-shadow: var(--pig-shadow);
-  transition: transform 0.05s steps(1), box-shadow 0.05s steps(1);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.VPButton:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--pig-line), 0 7px 0 2px var(--pig-line);
 }
 .VPButton:active {
-  transform: translate(3px, 3px);
-  box-shadow: 0 -3px 0 0 var(--pig-line), 0 3px 0 0 var(--pig-line), -3px 0 0 0 var(--pig-line),
-    3px 0 0 0 var(--pig-line);
+  transform: translateY(4px);
+  box-shadow: 0 0 0 2px var(--pig-line), 0 1px 0 2px var(--pig-line);
 }
+
+/* Cards, code, tips and tables: rounded stickers. */
 .VPFeature,
 .vp-doc div[class*='language-'],
 .vp-doc .custom-block,
-.vp-doc table,
 .VPLocalSearchBox .shell,
 .DocSearch-Modal {
+  border-radius: var(--pig-radius) !important;
   border: 0;
   box-shadow: var(--pig-shadow);
 }
+.VPFeature {
+  transition: transform 0.15s ease;
+}
+.VPFeature:hover {
+  transform: translateY(-3px) rotate(-0.5deg);
+}
 .vp-doc div[class*='language-'] {
-  margin: 16px 6px 16px 3px;
+  margin: 18px 2px 22px;
 }
-input,
-textarea,
-select {
-  border: var(--pig-border);
-}
-/* Terminal GIFs keep smooth scaling; only the pixel-art logo is drawn with hard pixels. */
 .vp-doc img {
+  border-radius: var(--pig-radius);
   box-shadow: var(--pig-shadow);
-  margin: 3px 6px 6px 3px;
+  margin: 4px 2px 10px;
 }
+/* The pixel-art logo keeps hard pixels. */
 .VPNavBarTitle img,
 .VPHero .image-src {
   image-rendering: pixelated;
 }
 
-/* Landing page: plain-words steps and the demo GIF in a square pixel frame. */
+/* Install page: which systems each command works on. */
+.os-row {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 4px;
+  font-family: var(--pig-font);
+  font-weight: 600;
+}
+.os-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.os-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* Landing page: plain-words steps and the demo GIF in a rounded frame. */
 .steps,
 .pixel-frame {
   max-width: 960px;
@@ -182,14 +191,15 @@ select {
   padding: 0 24px;
 }
 .pixel-frame {
-  box-shadow: 0 -4px 0 0 var(--vp-c-text-1), 0 4px 0 0 var(--vp-c-text-1), -4px 0 0 0 var(--vp-c-text-1),
-    4px 0 0 0 var(--vp-c-text-1), 4px 8px 0 0 var(--pig-pink), 8px 4px 0 0 var(--pig-pink);
+  border-radius: var(--pig-radius);
+  overflow: hidden;
+  box-shadow: 0 0 0 3px var(--vp-c-text-1), 0 8px 0 3px var(--pig-pink);
   padding: 0;
   line-height: 0;
-  border-radius: 0;
 }
 .pixel-frame img {
   width: 100%;
   margin: 0;
+  border-radius: 0;
   box-shadow: none;
 }

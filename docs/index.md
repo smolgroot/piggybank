@@ -6,7 +6,7 @@ hero:
   image:
     src: /piggybank-animated.svg
     alt: piggybank
-  tagline: Your AI re-reads the same stuff and pays each time. piggybank remembers and keeps the change.
+  tagline: Your AI agents repeat the same commands, re-send the same results to their LLM, and you pay each time. piggybank remembers and keeps the change.
   actions:
     - theme: brand
       text: Get started
