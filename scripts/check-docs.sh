@@ -1,5 +1,5 @@
 #!/bin/sh
-# Docs rules: every VHS tape has its GIF, every referenced GIF exists, theme corners stay square,
+# Docs rules: every VHS tape has its GIF, every referenced GIF or PNG exists, theme corners stay square,
 # the landing page uses no glossary term, its card links resolve, and its GIF is pixel-framed.
 # Usage: scripts/check-docs.sh [repo root]
 set -eu
@@ -8,10 +8,9 @@ cd "$root"
 fail=0
 err() { echo "$*" >&2; fail=1; }
 
-# A tape's Output GIF must be committed, unless it is a gitignored by-product.
+# A tape's Output GIF must be committed.
 for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*'); do
   for out in $(sed -n 's/^Output[[:space:]]\{1,\}\([^[:space:]]*\.gif\).*/\1/p' "$tape"); do
-    git check-ignore -q "$out" 2>/dev/null && continue
     [ -f "$out" ] || err "$tape: its GIF $out is not committed"
   done
 done
@@ -24,16 +23,16 @@ for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*' -not -path 
   grep -q 'PIGGY_HOME=\$(mktemp -d)' "$tape" || err "$tape: does not use a throwaway PIGGY_HOME"
 done
 
-# A GIF a page links to must exist: /x.gif is under docs/public, anything else is relative to the page.
+# A GIF or PNG a page links to must exist: /x.gif is under docs/public, anything else is relative to the page.
 for page in $(find docs README.md -name '*.md' -not -path '*/node_modules/*' 2>/dev/null); do
   dir="$(dirname "$page")"
-  for ref in $(grep -o '[^]("'"'"'[:space:]=]*\.gif' "$page" | sort -u); do
+  for ref in $(grep -o '[^]("'"'"'[:space:]=]*\.\(gif\|png\)' "$page" | sort -u); do
     case "$ref" in
       http*) continue ;;
       /*) path="docs/public$ref" ;;
       *) path="$dir/$ref" ;;
     esac
-    [ -f "$path" ] || err "$page: references missing GIF $ref"
+    [ -f "$path" ] || err "$page: references missing image $ref"
   done
 done
 
