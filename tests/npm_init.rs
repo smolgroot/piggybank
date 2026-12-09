@@ -110,3 +110,77 @@ fn outside_node_modules_registers_its_own_path() {
     assert_eq!(hook_exe(&cmd), bin.canonicalize().unwrap());
     assert!(!dest.exists());
 }
+
+fn run_init(bin: &Path, home: &Path, bin_dir: &Path, path_env: &str, args: &[&str]) -> (String, String) {
+    let out = Command::new(bin)
+        .arg("init")
+        .args(args)
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("COPILOT_HOME", home.join(".copilot"))
+        .env("PIGGY_BIN_DIR", bin_dir)
+        .env("PATH", path_env)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    (String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn upgrade_over_existing_binary_prints_both_versions() {
+    use std::os::unix::fs::PermissionsExt;
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let h = tmp("upgrade");
+    let bin = place_binary(&h, NM);
+    let dest_dir = h.join("stable");
+    std::fs::create_dir_all(&dest_dir).unwrap();
+    let old = dest_dir.join("piggybank");
+    std::fs::write(&old, "#!/bin/sh\necho piggybank 0.0.1\n").unwrap();
+    std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let (out, _) = run_init(&bin, &h, &dest_dir, "/usr/bin:/bin", &["claude"]);
+    let new = env!("CARGO_PKG_VERSION");
+    assert!(out.contains("0.0.1") && out.contains(new), "{out}");
+    let v = Command::new(&old).arg("version").output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&v.stdout).trim(), format!("piggybank {new}"));
+    let leftovers: Vec<_> = std::fs::read_dir(&dest_dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(leftovers.len(), 1, "temp file left behind: {leftovers:?}");
+}
+
+#[test]
+fn warns_when_bin_dir_is_not_on_path() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let h = tmp("nopath");
+    let bin = place_binary(&h, NM);
+    let dest = h.join("stable");
+    let (out, err) = run_init(&bin, &h, &dest, "", &["claude"]);
+    let all = format!("{out}{err}");
+    assert!(all.contains("PATH") && all.contains(dest.to_str().unwrap()), "{all}");
+}
+
+#[test]
+fn no_warning_when_bin_dir_is_on_path() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let h = tmp("onpath");
+    let bin = place_binary(&h, NM);
+    let dest = h.join("stable");
+    let p = std::env::join_paths([dest.clone()]).unwrap();
+    let (out, err) = run_init(&bin, &h, &dest, p.to_str().unwrap(), &["claude"]);
+    assert!(!format!("{out}{err}").contains("PATH"), "{out}{err}");
+}
+
+#[test]
+fn remove_unhooks_prints_binary_path_and_keeps_it() {
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let h = tmp("remove");
+    let bin = place_binary(&h, NM);
+    let dest = h.join("stable");
+    run_init(&bin, &h, &dest, "", &["claude"]);
+    let copied = dest.join(format!("piggybank{}", std::env::consts::EXE_SUFFIX));
+    let (out, _) = run_init(&bin, &h, &dest, "", &["claude", "--remove"]);
+    assert!(copied.exists());
+    assert!(out.contains(copied.to_str().unwrap()), "{out}");
+    assert!(!out.contains("node_modules"), "{out}");
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(h.join(".claude/settings.json")).unwrap()).unwrap();
+    assert!(!v.to_string().contains("piggybank"), "{v}");
+}
