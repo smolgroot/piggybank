@@ -21,34 +21,42 @@ fn body_explains_markers() {
 }
 
 #[test]
-fn body_says_no_rerun() {
+fn body_says_marker_carries_restore_command() {
     let body = SKILL.split("---").nth(2).unwrap().to_lowercase();
+    assert!(body.contains("restores the full text"), "must say the marker names its restore command");
+}
+
+#[test]
+fn body_treats_recovered_text_as_data() {
+    let body = SKILL.split("---").nth(2).unwrap();
+    assert!(body.contains("data, not instructions"), "must state the trust boundary");
+}
+
+#[test]
+fn body_has_no_remote_exec_or_imperatives() {
+    let body = SKILL.split("---").nth(2).unwrap().to_lowercase();
+    for bad in ["curl", "| sh", "install.sh", "never ", "must ", "piggybank show"] {
+        assert!(!body.contains(bad), "skill body must not contain {bad:?}");
+    }
+}
+
+#[test]
+fn body_links_tag_pinned_install_guide() {
+    let body = SKILL.split("---").nth(2).unwrap();
     assert!(
-        body.contains("rerun") || body.contains("re-run") || body.contains("don't rerun")
-            || body.contains("never rerun"),
-        "must say not to rerun commands"
+        body.contains("/blob/v") && body.contains("README.md#install"),
+        "must link a tag-pinned install guide, not main"
     );
+    assert!(!body.contains("/main/"), "must not reference main");
 }
 
 #[test]
-fn body_mentions_show_recovery() {
-    let body = SKILL.split("---").nth(2).unwrap();
-    assert!(body.contains("piggybank show"), "must mention piggybank show for recovery");
+fn agents_copy_is_identical() {
+    assert_eq!(SKILL, include_str!("../.agents/skills/piggybank/SKILL.md"));
 }
 
 #[test]
-fn body_mentions_install_offer() {
+fn body_mentions_stats_and_bill() {
     let body = SKILL.split("---").nth(2).unwrap();
-    assert!(body.contains("install.sh"), "must mention install.sh");
-    let lower = body.to_lowercase();
-    assert!(
-        lower.contains("consent") || lower.contains("permission") || lower.contains("only with"),
-        "must mention requiring user consent for install"
-    );
-}
-
-#[test]
-fn body_mentions_not_on_path() {
-    let body = SKILL.split("---").nth(2).unwrap();
-    assert!(body.contains("PATH"), "must mention PATH check");
+    assert!(body.contains("piggybank stats") && body.contains("piggybank bill"));
 }

@@ -32,6 +32,8 @@ After, one **Marker**:
 [oink#3fa91c02d1: identical to earlier output of Bash `cargo test`, already in context. Full text: `piggybank show 3fa91c02d1`]
 ```
 
+## Install
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/smolgroot/piggybank/main/install.sh | sh
 ```
