@@ -19,7 +19,7 @@ features:
     details: When your AI reads something it already saw, piggybank swaps it for a short note.
     link: /how-it-works
   - title: Nothing goes missing
-    details: Ask for the full text back at any time and you get it word for word.
+    details: Ask for the full text back at any time and you get it exactly as it was.
     link: /lossless
   - title: Keeps chats apart
     details: Only repeats inside the same chat count, so nothing leaks between them.

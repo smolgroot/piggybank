@@ -2,7 +2,7 @@
 
 piggybank only shortens output your agent saw earlier in the same conversation, and it forgets that conversation when the agent might have forgotten it too.
 
-## Precisely
+## When a Session is forgotten
 
 Outputs are only deduplicated within one **Session**. The main agent and each Claude Code subagent are separate Sessions, so a subagent is never pointed at output only its parent or a sibling saw.
 
@@ -13,7 +13,7 @@ A Session is forgotten:
 
 If content is removed before piggybank forgets it, a **Marker** can point at text the model no longer has. `piggybank show <id>` still returns the **Original**.
 
-## Reference details
+## Limits of forgetting
 
 ### The idle timer is a heuristic
 

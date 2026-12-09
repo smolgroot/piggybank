@@ -1,6 +1,6 @@
 # stats
 
-`piggybank stats` shows what the hook has done: how many tool outputs it saw and how many it swapped for a **Marker**.
+`piggybank stats` shows what the hook has done: how many tool outputs it saw and how many it swapped for a short pointer, and how many bytes went in and came out.
 
 ![piggybank stats after a repeated output](/stats.gif)
 

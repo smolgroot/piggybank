@@ -1,15 +1,13 @@
 # Render with: scripts/render-gifs.sh   (renders every tape; needs vhs and piggybank on PATH)
-# Writes docs/public/init.gif. Runs in a throwaway project dir with a throwaway PIGGY_HOME.
+# Writes docs/public/init.gif. Runs in a throwaway project dir.
 Output docs/public/init.gif
 
-Source docs/demo/theme.tape
-
-Set Width 1200
 Set Height 500
 Set TypingSpeed 25ms
+Source docs/demo/theme.tape
 
 Hide
-Type "export PIGGY_HOME=$(mktemp -d) PS1='$ ' && cd $(mktemp -d) && clear" Enter
+Type "cd $(mktemp -d) && clear" Enter
 Show
 
 Type "# Hook piggybank into Claude Code for this project" Enter

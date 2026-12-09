@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")/.."
 command -v vhs >/dev/null || { echo "vhs is not installed: https://github.com/charmbracelet/vhs" >&2; exit 1; }
 command -v piggybank >/dev/null || { echo "piggybank is not on PATH (cargo build --release; add target/release)" >&2; exit 1; }
-for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*' -not -path docs/demo/theme.tape); do
+for tape in $(sh scripts/list-tapes.sh); do
   echo "rendering $tape"
   vhs "$tape"
 done

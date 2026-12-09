@@ -1,16 +1,10 @@
 # Render with: scripts/render-gifs.sh   (renders every tape; needs vhs and piggybank on PATH)
-# Writes docs/public/demo.gif. State goes to a throwaway PIGGY_HOME, never your real one.
+# Writes docs/public/demo.gif. 
 Output docs/public/demo.gif
 
-Source docs/demo/theme.tape
-
-Set Width 1200
 Set Height 600
 Set TypingSpeed 15ms
-
-Hide
-Type "export PIGGY_HOME=$(mktemp -d) PS1='$ ' && clear" Enter
-Show
+Source docs/demo/theme.tape
 
 Type "# First run: the output passes through untouched" Enter
 Sleep 200ms

@@ -4,30 +4,32 @@
 # Usage: scripts/check-docs.sh [repo root]
 set -eu
 root="${1:-$(dirname "$0")/..}"
+tapes="$(sh "$(dirname "$0")/list-tapes.sh" "$root")"
 cd "$root"
 fail=0
 err() { echo "$*" >&2; fail=1; }
 
 # A tape's Output GIF must be committed.
-for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*'); do
+for tape in $tapes; do
   for out in $(sed -n 's/^Output[[:space:]]\{1,\}\([^[:space:]]*\.gif\).*/\1/p' "$tape"); do
     [ -f "$out" ] || err "$tape: its GIF $out is not committed"
     grep -rqF --include='*.md' --exclude-dir=node_modules "$(basename "$out")" docs || err "$tape: no page shows its GIF $out"
   done
 done
 
-# Every tape but the shared theme sources docs/demo/theme.tape, sets no theme of its own,
-# and keeps its state in a throwaway PIGGY_HOME.
-for tape in $(find docs -name '*.tape' -not -path '*/node_modules/*' -not -path docs/demo/theme.tape); do
+# The shared docs/demo/theme.tape points PIGGY_HOME at a throwaway dir. Every other tape sources it,
+# sets no theme of its own, and never points PIGGY_HOME anywhere but a throwaway dir.
+grep -q 'PIGGY_HOME=\$(mktemp -d)' docs/demo/theme.tape || err "docs/demo/theme.tape: does not use a throwaway PIGGY_HOME"
+for tape in $tapes; do
   grep -q '^Source[[:space:]]\{1,\}docs/demo/theme.tape' "$tape" || err "$tape: does not Source docs/demo/theme.tape"
   ! grep -q '^Set[[:space:]]\{1,\}Theme' "$tape" || err "$tape: sets its own Theme; use docs/demo/theme.tape"
-  grep -q 'PIGGY_HOME=\$(mktemp -d)' "$tape" || err "$tape: does not use a throwaway PIGGY_HOME"
+  ! grep 'PIGGY_HOME=' "$tape" | grep -qv 'PIGGY_HOME=\$(mktemp -d)' || err "$tape: points PIGGY_HOME at a real dir"
 done
 
 # A GIF or PNG a page links to must exist: /x.gif is under docs/public, anything else is relative to the page.
 for page in $(find docs README.md -name '*.md' -not -path '*/node_modules/*' 2>/dev/null); do
   dir="$(dirname "$page")"
-  for ref in $(grep -o '[^]("'"'"'[:space:]=]*\.\(gif\|png\)' "$page" | sort -u); do
+  for ref in $(grep -oE '[^]("'"'"'[:space:]=]*\.(gif|png)' "$page" | sort -u); do
     case "$ref" in
       http*) continue ;;
       /*) path="docs/public$ref" ;;

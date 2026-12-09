@@ -1,6 +1,13 @@
-# The piggy terminal theme every tape shares: dark brown background, cream text, pink and gold accents.
-# Tapes pull it in with: Source docs/demo/theme.tape
-Set Theme { "name": "piggy", "background": "#2b1d16", "foreground": "#f5e9d3", "cursor": "#f4a6b8", "selection": "#5a3d2e", "black": "#1e140f", "red": "#e0707f", "green": "#b8c97a", "yellow": "#e8b84a", "blue": "#c9a27e", "magenta": "#f4a6b8", "cyan": "#e6c88f", "white": "#f5e9d3", "brightBlack": "#7a5c4a", "brightRed": "#f08c99", "brightGreen": "#cddc94", "brightYellow": "#f5cd66", "brightBlue": "#dbb894", "brightMagenta": "#ffc2d0", "brightCyan": "#f2dcab", "brightWhite": "#fffaf0" }
+# What every tape shares: the piggy terminal theme, the frame, and a hidden preamble that points PIGGY_HOME at a
+# throwaway dir and sets a plain prompt. Colors come from the logo (docs/public/piggybank-animated.svg): cream text,
+# pink and gold accents, on a darker shade of the logo's brown for contrast.
+# A tape sets its Height and TypingSpeed, then pulls this in with: Source docs/demo/theme.tape
+Set Theme { "name": "piggy", "background": "#2e1a06", "foreground": "#fff4c4", "cursor": "#ee5f86", "selection": "#7a4710", "black": "#1f1104", "red": "#ee5f86", "green": "#fff1a6", "yellow": "#ffc93c", "blue": "#f28aa6", "magenta": "#ee5f86", "cyan": "#ffc93c", "white": "#fff4c4", "brightBlack": "#a87a45", "brightRed": "#f28aa6", "brightGreen": "#fff1a6", "brightYellow": "#ffc93c", "brightBlue": "#f28aa6", "brightMagenta": "#f28aa6", "brightCyan": "#ffc93c", "brightWhite": "#ffffff" }
 Set FontSize 18
 Set Padding 20
+Set Width 1200
 Set Shell "bash"
+
+Hide
+Type "export PIGGY_HOME=$(mktemp -d) PS1='$ ' && clear" Enter
+Show
