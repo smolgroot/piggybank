@@ -39,6 +39,25 @@ jobs:
           checksum: sha256
           token: ${{ secrets.GITHUB_TOKEN }}
 
+  attest:
+    # Signed build provenance for each archive, so users can check a download came from this workflow.
+    needs: upload
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download release archives
+        run: gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir assets --pattern 'piggybank-*.tar.gz' --pattern 'piggybank-*.zip'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            assets/piggybank-*.tar.gz
+            assets/piggybank-*.zip
+
   npm:
     # Rerun this job on its own if npm fails; it never touches the GitHub release.
     needs: upload
