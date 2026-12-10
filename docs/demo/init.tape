@@ -2,7 +2,7 @@
 # Writes docs/public/init.gif. Runs in a throwaway project dir.
 Output docs/public/init.gif
 
-Set Height 700
+Set Height 760
 Set TypingSpeed 25ms
 Source docs/demo/theme.tape
 

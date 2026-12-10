@@ -392,9 +392,11 @@ fn stats_reports_activity_without_savings_claims() {
     let fields: Vec<Vec<&str>> = out.lines().map(|l| l.split_whitespace().collect()).collect();
     assert_eq!(fields[0], ["sessions", "2"]);
     assert_eq!(fields[1], ["calls", "3"]);
-    assert_eq!(fields[2], ["hits", "1"]);
-    assert_eq!(fields[3][..3], ["bytes", "in/out", "3480"]);
-    assert_eq!(fields.len(), 4, "{out}");
+    assert_eq!(fields[2][..2], ["hits", "1"]);
+    assert_eq!(fields[2][3], "33.3%", "{out}");
+    assert_eq!(fields[3][..3], ["bytes", "3.5", "KB"]);
+    assert_eq!(fields[4][0], "saved");
+    assert_eq!(fields.len(), 5, "{out}");
     assert!(!out.contains("token") && !out.contains('$'), "{out}");
 }
 
@@ -568,7 +570,7 @@ fn a_repeat_of_shortened_output_does_not_claim_the_full_text_is_in_context() {
 #[test]
 fn help_labels_copilot_experimental() {
     let out = run(&tmp("help"), &["help"], "");
-    let init = &out[out.find("piggybank init").unwrap()..out.find("piggybank version").unwrap()];
+    let init = &out[out.find("  init ").unwrap()..out.find("  version").unwrap()];
     assert!(init.contains("Copilot support is experimental"), "{init}");
 }
 
