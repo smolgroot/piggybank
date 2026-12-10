@@ -19,7 +19,7 @@ pub const DIM: Rgb = Rgb(0xa8, 0x7a, 0x45);
 pub const ERROR: Rgb = ACCENT;
 pub const WARN: Rgb = GOLD;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Depth {
     Ansi16,
     Xterm256,
@@ -38,23 +38,31 @@ fn env_set(name: &str) -> Option<String> {
 
 impl Term {
     fn detect(is_tty: bool) -> Term {
-        let on = if env_set("NO_COLOR").is_some() {
+        Term::detect_with(is_tty, env_set)
+    }
+
+    /// `detect`, reading the environment through `var` (unset and empty are both `None`).
+    fn detect_with(is_tty: bool, var: impl Fn(&str) -> Option<String>) -> Term {
+        let term = var("TERM").unwrap_or_default();
+        let on = if var("NO_COLOR").is_some() {
             false
-        } else if env_set("CLICOLOR_FORCE").is_some_and(|v| v != "0") {
+        } else if var("CLICOLOR_FORCE").is_some_and(|v| v != "0") {
             true
         } else {
-            // Legacy Windows consoles print escapes raw; only VT-capable terminals get color.
-            is_tty && (!cfg!(windows) || ["WT_SESSION", "TERM", "TERM_PROGRAM"].iter().any(|v| env_set(v).is_some()))
+            // TERM=dumb asks for no escapes. Legacy Windows consoles print escapes raw; only VT-capable
+            // terminals get color.
+            is_tty
+                && term != "dumb"
+                && (!cfg!(windows) || ["WT_SESSION", "TERM", "TERM_PROGRAM"].iter().any(|v| var(v).is_some()))
         };
-        let term = env_set("TERM").unwrap_or_default();
-        let depth = on.then(|| match env_set("COLORTERM").as_deref() {
+        let depth = on.then(|| match var("COLORTERM").as_deref() {
             Some("truecolor" | "24bit") => Depth::True,
             // Windows Terminal has 24-bit color but sets neither COLORTERM nor TERM.
-            _ if env_set("WT_SESSION").is_some() => Depth::True,
+            _ if var("WT_SESSION").is_some() => Depth::True,
             _ if term.contains("256color") => Depth::Xterm256,
             _ => Depth::Ansi16,
         });
-        let width = env_set("COLUMNS").and_then(|c| c.trim().parse().ok()).unwrap_or(80);
+        let width = var("COLUMNS").and_then(|c| c.trim().parse().ok()).unwrap_or(80);
         Term { depth, width }
     }
 
@@ -335,3 +343,30 @@ const PIG_PALETTE: [(u8, Rgb); 8] = [
     (b'Q', Rgb(0xf2, 0x8a, 0xa6)),
     (b'R', Rgb(0xe2, 0x76, 0x93)),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn depth(is_tty: bool, env: &[(&str, &str)]) -> Option<Depth> {
+        let var = |k: &str| env.iter().find(|(n, _)| *n == k).map(|(_, v)| v.to_string()).filter(|v| !v.is_empty());
+        Term::detect_with(is_tty, var).depth
+    }
+
+    #[test]
+    fn a_dumb_terminal_gets_no_color_unless_forced() {
+        assert_eq!(depth(true, &[("TERM", "dumb")]), None);
+        assert_eq!(depth(true, &[("TERM", "dumb"), ("COLORTERM", "truecolor")]), None);
+        assert_eq!(depth(true, &[("TERM", "dumb"), ("CLICOLOR_FORCE", "1")]), Some(Depth::Ansi16));
+    }
+
+    #[test]
+    fn a_terminal_gets_color_and_a_pipe_does_not() {
+        let tty = |env: &[(&str, &str)]| depth(true, env);
+        assert_eq!(tty(&[("TERM", "xterm")]), Some(Depth::Ansi16));
+        assert_eq!(tty(&[("TERM", "xterm-256color")]), Some(Depth::Xterm256));
+        assert_eq!(tty(&[("TERM", "xterm"), ("COLORTERM", "24bit")]), Some(Depth::True));
+        assert_eq!(tty(&[("TERM", "xterm"), ("NO_COLOR", "1")]), None);
+        assert_eq!(depth(false, &[("TERM", "xterm-256color")]), None);
+    }
+}
