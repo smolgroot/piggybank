@@ -3,28 +3,58 @@ mod dedup;
 mod hook;
 mod init;
 mod store;
+mod ui;
 
 use std::io::{Read, Write};
 
-const USAGE: &str = "piggybank: lossless dedup of agent tool output, to cut token bills
+const SUMMARY: &str = "piggybank: lossless dedup of agent tool output, to cut token bills";
 
-USAGE
-  piggybank hook                    PostToolUse hook (Claude Code, Copilot): JSON on stdin
-  piggybank filter [--session S] [--label L]
-                               plain text stdin -> stdout, for any other harness
-  piggybank show <id>               print the full text behind a [oink#id] marker
-  piggybank stats                   hook activity: sessions, calls, hits, bytes
-  piggybank bill [FILE...]          real cost from Claude Code transcripts
-                               --price I,CW,CR,O  override per-1M-token prices
-  piggybank reset [--hook | --session S | --all]
-                               forget what a session has seen (after compaction)
-  piggybank init [claude|copilot|all|auto] [--project] [--remove]
-                               wire hooks and the skill into your harness
-                               (Copilot support is experimental)
-  piggybank version
+/// (command, args, description lines), in help order.
+const COMMANDS: &[(&str, &str, &[&str])] = &[
+    ("hook", "", &["PostToolUse hook (Claude Code, Copilot): JSON on stdin"]),
+    ("filter", "[--session S] [--label L]", &["plain text stdin -> stdout, for any other harness"]),
+    ("show", "<id>", &["print the full text behind a [oink#id] marker"]),
+    ("stats", "", &["hook activity: sessions, calls, hits, bytes"]),
+    ("bill", "[FILE...]", &["real cost from Claude Code transcripts", "--price I,CW,CR,O  override per-1M-token prices"]),
+    ("reset", "[--hook | --session S | --all]", &["forget what a session has seen (after compaction)"]),
+    (
+        "init",
+        "[claude|copilot|all|auto] [--project] [--remove]",
+        &["wire hooks and the skill into your harness", "(Copilot support is experimental)"],
+    ),
+    ("version", "", &[]),
+];
 
-ENV  PIGGY_OFF=1  PIGGY_MIN_BYTES=256  PIGGY_RUN=8  PIGGY_IDLE_MIN=60  PIGGY_HOME=<dir>
-";
+const ENV: &str = "PIGGY_OFF=1  PIGGY_MIN_BYTES=256  PIGGY_RUN=8  PIGGY_IDLE_MIN=60  PIGGY_HOME=<dir>";
+
+fn usage(t: &ui::Term, banner: bool) -> String {
+    const COL: usize = 36;
+    let head = |s: &str| format!("{}\n", t.bold(ui::GOLD, s));
+    let mut out = if banner { t.banner() } else { String::new() };
+    out += &format!("{}\n\n", t.paint(ui::CREAM, SUMMARY));
+    out += &head("USAGE");
+    out += &format!("  piggybank {}\n\n", t.paint(ui::DIM, "<command> [args]"));
+    out += &head("COMMANDS");
+    for (cmd, args, desc) in COMMANDS {
+        let plain = if args.is_empty() { cmd.to_string() } else { format!("{cmd} {args}") };
+        out += &format!("  {}", t.paint(ui::ACCENT, cmd));
+        if !args.is_empty() {
+            out += &format!(" {}", t.paint(ui::GOLD, args));
+        }
+        let mut desc = desc.iter();
+        if plain.len() + 2 < COL {
+            if let Some(d) = desc.next() {
+                out += &format!("{}{}", " ".repeat(COL - 2 - plain.len()), t.paint(ui::CREAM, d));
+            }
+        }
+        out.push('\n');
+        for d in desc {
+            out += &format!("{}{}\n", " ".repeat(COL), t.paint(ui::CREAM, d));
+        }
+    }
+    out += &format!("\n{}  {}\n", head("ENV"), t.paint(ui::DIM, ENV));
+    out
+}
 
 fn flag(args: &[String], name: &str) -> Option<String> {
     args.iter()
@@ -82,27 +112,41 @@ fn stats() -> i32 {
         }
         sessions.insert(r.key);
     }
+    let t = ui::out();
     let saved = before.saturating_sub(after);
-    let pct = if before > 0 { saved as f64 * 100.0 / before as f64 } else { 0.0 };
-    println!("sessions        {}", sessions.len());
-    println!("calls           {calls}");
-    println!("hits            {hits}");
-    println!("bytes in/out    {before} -> {after}  (-{pct:.1}%)");
+    // Both gauges start in the same column.
+    let w = ui::count(hits).len().max(ui::bytes(saved).len());
+    print!(
+        "{}{}",
+        t.banner(),
+        t.pairs(&[
+            ("sessions", t.paint(ui::CREAM, ui::count(sessions.len() as u64))),
+            ("calls", t.paint(ui::CREAM, ui::count(calls))),
+            ("hits", format!("{}  {}", t.paint(ui::CREAM, format!("{:<w$}", ui::count(hits))), t.gauge(hits as f64, calls as f64))),
+            ("bytes", t.paint(ui::CREAM, format!("{} → {}", ui::bytes(before), ui::bytes(after)))),
+            ("saved", format!("{}  {}", t.paint(ui::CREAM, format!("{:<w$}", ui::bytes(saved))), t.gauge(saved as f64, before as f64))),
+        ])
+    );
     0
 }
 
 fn reset(args: &[String]) -> i32 {
+    let t = ui::out();
     if args.iter().any(|a| a == "--all") {
         store::reset_all();
+        println!("{}", t.done("forgot every session", store::root().display()));
     } else if args.iter().any(|a| a == "--hook") {
         let v: serde_json::Value = serde_json::from_str(&stdin_string()).unwrap_or_default();
         let sid = ["session_id", "sessionId"]
             .iter()
             .find_map(|k| v.get(*k).and_then(|s| s.as_str()))
             .unwrap_or("default");
+        // A PreCompact hook: whatever it prints goes to the harness, so print nothing.
         store::reset_session(sid);
     } else {
-        store::reset_session(&flag(args, "--session").unwrap_or_else(|| "default".into()));
+        let session = flag(args, "--session").unwrap_or_else(|| "default".into());
+        store::reset_session(&session);
+        println!("{}", t.done("forgot session", &session));
     }
     0
 }
@@ -119,7 +163,7 @@ fn bill_cmd(args: &[String]) -> i32 {
         let value = args.next().map_or("", String::as_str);
         price = bill::parse_price_override(value);
         if price.is_none() {
-            eprintln!("piggybank bill: --price needs 4 or 5 comma-separated prices, got `{value}`");
+            ui::error(format!("bill: --price needs 4 or 5 comma-separated prices, got `{value}`"));
             return 2;
         }
     }
@@ -149,11 +193,12 @@ fn main() {
             0
         }
         "help" | "--help" | "-h" => {
-            print!("{USAGE}");
+            print!("{}", usage(ui::out(), true));
             0
         }
-        _ => {
-            eprint!("{USAGE}");
+        other => {
+            ui::error(format!("unknown command '{other}'"));
+            eprint!("\n{}", usage(ui::err(), false));
             2
         }
     };

@@ -57,7 +57,7 @@ fn assert_copied_and_runs(cmd: &str, expected_dir: &Path, stdout: &str) {
     assert!(Command::new(&p).arg("version").output().unwrap().status.success());
     let printed = stdout
         .lines()
-        .find_map(|l| l.split_once("copied -> ").map(|(_, rest)| rest.trim()))
+        .find_map(|l| l.split_once("binary copied → ").map(|(_, rest)| rest.trim()))
         .unwrap_or_else(|| panic!("init should print where it copied the binary: {stdout}"));
     assert_eq!(PathBuf::from(printed).canonicalize().unwrap(), p.canonicalize().unwrap(), "{stdout}");
 }

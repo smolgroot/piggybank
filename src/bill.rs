@@ -3,6 +3,8 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use crate::ui;
+
 /// Token counts from one usage record.
 #[derive(Debug, Default, Clone)]
 pub struct Usage {
@@ -318,40 +320,38 @@ fn read_conversations(paths: &[PathBuf]) -> Result<Vec<Conversation>, String> {
     Ok(conversations)
 }
 
-fn tokens(u: &Usage) -> String {
-    format!(
-        "{} input, {} cache-write, {} cache-read, {} output",
-        u.input, u.total_cache_write(), u.cache_read, u.output,
-    )
+fn row(t: &ui::Term, name: String, u: &Usage, cost: Option<f64>) -> Vec<String> {
+    let cost = cost.map_or_else(|| t.paint(ui::DIM, "unpriced"), |c| t.paint(ui::GOLD, ui::dollars(c)));
+    let mut r = vec![name];
+    r.extend([u.input, u.total_cache_write(), u.cache_read, u.output].map(|n| t.paint(ui::CREAM, ui::count(n))));
+    r.push(cost);
+    r
 }
 
-fn print_models(models: &BTreeMap<String, ModelSummary>) {
-    for (model, ms) in models {
-        println!("  {model}: {}", tokens(&ms.usage));
-        if ms.priced {
-            println!("    ${:.4}", ms.cost);
-        } else {
-            println!("    (unpriced)");
-        }
-    }
+fn model_rows(t: &ui::Term, models: &BTreeMap<String, ModelSummary>) -> Vec<Vec<String>> {
+    models.iter().map(|(m, ms)| row(t, t.paint(ui::ACCENT, m), &ms.usage, ms.priced.then_some(ms.cost))).collect()
 }
+
+const HEAD: [&str; 6] = ["model", "input", "cache-write", "cache-read", "output", "cost"];
 
 /// Format and print the bill output.
 pub fn print_bill(paths: &[PathBuf], price_override: Option<&Prices>) -> i32 {
     if paths.is_empty() {
-        eprintln!("piggybank bill: no transcript files found");
+        ui::error("bill: no transcript files found");
         return 1;
     }
     let conversations = match read_conversations(paths) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("piggybank bill: {e}");
+            ui::error(format!("bill: {e}"));
             return 1;
         }
     };
 
+    let t = ui::out();
     let mut grand = Summary::default();
     let logged: HashSet<String> = crate::store::read_log().into_iter().map(|r| r.tool_use_id).collect();
+    print!("{}", t.banner());
 
     for (i, c) in conversations.iter().enumerate() {
         let summary = summarize(&c.transcripts, price_override);
@@ -361,26 +361,27 @@ pub fn print_bill(paths: &[PathBuf], price_override: Option<&Prices>) -> i32 {
             let name = |p: Option<&Path>| {
                 p.and_then(Path::file_name).map_or("?".into(), |n| n.to_string_lossy().into_owned())
             };
-            println!("--- conversation {}/{}", name(c.dir.parent()), name(Some(&c.dir)));
+            println!("{}", t.bold(ui::ACCENT, format!("--- conversation {}/{}", name(c.dir.parent()), name(Some(&c.dir)))));
         }
         if c.subagents > 0 {
             let s = if c.subagents == 1 { "" } else { "s" };
-            println!("  includes {} subagent transcript{s}", c.subagents);
+            println!("{}", t.paint(ui::DIM, format!("includes {} subagent transcript{s}", c.subagents)));
         }
 
-        print_models(&summary.models);
-        if heading && !summary.models.is_empty() {
-            println!("  total: {} = ${:.4}", tokens(&summary.total_usage), summary.total_cost);
+        if !summary.models.is_empty() {
+            let footer = heading.then(|| row(t, t.bold(ui::CREAM, "total"), &summary.total_usage, Some(summary.total_cost)));
+            print!("{}", t.table(&HEAD, &model_rows(t, &summary.models), footer));
         }
 
         let mut missed = completed_calls(&c.transcripts);
         missed.retain(|(id, _)| !logged.contains(id));
+        let label = t.paint(ui::DIM, "never ran:");
         if missed.is_empty() {
-            println!("  never ran: none");
+            println!("{label} {}", t.paint(ui::CREAM, "none"));
         } else {
-            println!("  never ran: {}", missed.len());
+            println!("{label} {}", t.paint(ui::WARN, missed.len()));
             for (id, name) in missed {
-                println!("    {id} {name}");
+                println!("  {} {}", t.paint(ui::CREAM, id), t.paint(ui::DIM, name));
             }
         }
 
@@ -396,17 +397,19 @@ pub fn print_bill(paths: &[PathBuf], price_override: Option<&Prices>) -> i32 {
         }
     }
 
-    if conversations.len() > 1 {
-        println!();
-    }
-    println!("TOTAL");
-    print_models(&grand.models);
+    println!();
     println!(
-        "  total: {} tokens, ${:.4}{}",
-        grand.total_usage.total_tokens(),
-        grand.total_cost,
-        if grand.has_unpriced { " (some models unpriced)" } else { "" },
+        "{}  {}  {}{}",
+        t.bold(ui::GOLD, "TOTAL"),
+        t.paint(ui::CREAM, format!("{} tokens", ui::count(grand.total_usage.total_tokens()))),
+        t.bold(ui::GOLD, ui::dollars(grand.total_cost)),
+        if grand.has_unpriced { t.paint(ui::WARN, "  (some models unpriced)") } else { String::new() },
     );
+    let w = grand.models.keys().map(|m| m.chars().count()).max().unwrap_or(0);
+    for (model, ms) in &grand.models {
+        let share = if ms.priced { t.gauge(ms.cost, grand.total_cost) } else { t.paint(ui::DIM, "unpriced") };
+        println!("  {}  {share}", t.paint(ui::ACCENT, format!("{model:<w$}")));
+    }
     0
 }
 
