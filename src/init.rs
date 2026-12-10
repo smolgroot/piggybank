@@ -2,6 +2,7 @@
 //! any settings file it changes; never overwrites a file it cannot parse.
 
 use crate::store::home_dir;
+use crate::ui;
 use serde_json::{json, Map, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -100,7 +101,7 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 fn warn_if_off_path(dir: &Path) {
     let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| same_dir(&d, dir)));
     if !on_path {
-        println!("warning: add {} to your PATH so the agent can run `piggybank show`", dir.display());
+        println!("{}", ui::out().warn(format!("add {} to your PATH so the agent can run `piggybank show`", dir.display())));
     }
 }
 
@@ -114,8 +115,9 @@ fn copy_out_of_node_modules() -> Result<Option<String>, String> {
     let old = installed_version(&dest);
     replace_binary(&me, &dest)?;
     match old {
-        Some(o) => println!("binary  {o} -> {} at {}", env!("CARGO_PKG_VERSION"), dest.display()),
-        None => println!("binary  copied -> {}", dest.display()),
+        Some(o) if o == env!("CARGO_PKG_VERSION") => println!("{}", ui::out().done(&format!("binary {o} reinstalled"), dest.display())),
+        Some(o) => println!("{}", ui::out().done(&format!("binary {o} replaced by {}", env!("CARGO_PKG_VERSION")), dest.display())),
+        None => println!("{}", ui::out().done("binary copied", dest.display())),
     }
     warn_if_off_path(&dir);
     Ok(Some(dest.canonicalize().unwrap_or(dest).to_string_lossy().into_owned()))
@@ -154,9 +156,11 @@ fn write_json(path: &Path, v: &Value) -> Result<(), String> {
 fn write_skill(dir: PathBuf, remove: bool) {
     let d = dir.join("piggybank");
     if remove {
-        let _ = fs::remove_dir_all(&d);
+        if fs::remove_dir_all(&d).is_ok() {
+            println!("{}", ui::out().done("skill removed", d.display()));
+        }
     } else if fs::create_dir_all(&d).is_ok() && fs::write(d.join("SKILL.md"), SKILL).is_ok() {
-        println!("  skill  -> {}", d.join("SKILL.md").display());
+        println!("{}", ui::out().done("skill installed", d.join("SKILL.md").display()));
     }
 }
 
@@ -208,7 +212,7 @@ fn claude(project: bool, remove: bool, exe: &str) -> Result<(), String> {
     }
     hooks.retain(|_, v| v.as_array().map(|a| !a.is_empty()).unwrap_or(true));
     write_json(&path, &v)?;
-    println!("claude  {} {}", if remove { "removed from" } else { "hooked ->" }, path.display());
+    println!("{}", ui::out().done(if remove { "claude unhooked" } else { "claude hooked" }, path.display()));
     write_skill(root.join("skills"), remove);
     Ok(())
 }
@@ -237,7 +241,7 @@ fn copilot(project: bool, remove: bool, exe: &str) -> Result<(), String> {
         });
         write_json(&path, &v)?;
     }
-    println!("copilot {} {}", if remove { "removed from" } else { "hooked ->" }, path.display());
+    println!("{}", ui::out().done(if remove { "copilot unhooked" } else { "copilot hooked" }, path.display()));
     write_skill(skills_dir, remove);
     Ok(())
 }
@@ -247,6 +251,7 @@ pub fn run(args: &[String]) -> i32 {
     let project = args.iter().any(|a| a == "--project");
     let remove = args.iter().any(|a| a == "--remove");
     let home = home_dir().unwrap_or_default();
+    let t = ui::out();
     let (do_claude, do_copilot) = match target {
         "claude" => (true, false),
         "copilot" => (false, true),
@@ -255,29 +260,31 @@ pub fn run(args: &[String]) -> i32 {
             let c = home.join(".claude").exists();
             let p = home.join(".copilot").exists() || std::env::var_os("COPILOT_HOME").is_some();
             if !c && !p {
-                println!("piggybank: no ~/.claude or ~/.copilot found. Run `piggybank init claude` or `piggybank init copilot`.");
+                print!("{}", t.banner());
+                println!("{}", t.warn("no ~/.claude or ~/.copilot found. Run `piggybank init claude` or `piggybank init copilot`."));
                 return 0;
             }
             (c, p)
         }
         other => {
-            eprintln!("piggybank: unknown harness '{other}' (claude | copilot | all | auto)");
+            ui::error(format!("unknown harness '{other}' (claude | copilot | all | auto)"));
             return 2;
         }
     };
+    print!("{}", t.banner());
     let mut copied = None;
     if remove {
         // Only a node_modules run has a copy we made; say where it is, if it is still there.
         if own_path().is_some_and(|p| in_node_modules(&p)) {
             if let Some(p) = bin_dir().map(|d| d.join(exe_name())).filter(|p| p.exists()) {
-                println!("binary  left in place at {} (remove it yourself if you want it gone)", p.display());
+                println!("{} {}", t.warn("binary left in place (remove it yourself if you want it gone)"), t.arrow(p.display()));
             }
         }
     } else {
         match copy_out_of_node_modules() {
             Ok(c) => copied = c,
             Err(e) => {
-                eprintln!("piggybank: {e}");
+                ui::error(&e);
                 return 1;
             }
         }
@@ -287,13 +294,13 @@ pub fn run(args: &[String]) -> i32 {
     for (on, f) in [(do_claude, claude as fn(bool, bool, &str) -> Result<(), String>), (do_copilot, copilot)] {
         if on {
             if let Err(e) = f(project, remove, &exe) {
-                eprintln!("piggybank: {e}");
+                ui::error(&e);
                 code = 1;
             }
         }
     }
     if code == 0 && !remove {
-        println!("done. Restart your agent. `piggybank stats` shows hook activity.");
+        println!("\n{}", t.paint(ui::CREAM, "Done. Restart your agent. `piggybank stats` shows hook activity."));
     }
     code
 }

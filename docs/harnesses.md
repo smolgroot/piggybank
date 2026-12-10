@@ -28,4 +28,15 @@ The [install](./install) commands run `init` for you; see [Configuration](./conf
 - `--remove` undoes it.
 - `--project` writes to `.claude/` or `.github/` in the current directory.
 
+It prints a line for each thing it wired up, for example:
+
+```
+✓ claude hooked → /home/you/.claude/settings.json
+✓ skill installed → /home/you/.claude/skills/piggybank/SKILL.md
+
+Done. Restart your agent. `piggybank stats` shows hook activity.
+```
+
+Piped to a file, it prints the same lines without color.
+
 The hook command holds the absolute path of your `piggybank` binary, so teammates sharing those files need it at the same path.

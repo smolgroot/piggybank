@@ -7,6 +7,8 @@ fn fixture(name: &str) -> PathBuf {
 
 fn run_bill(args: &[&str]) -> (String, String, i32) {
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        // An inherited CLICOLOR_FORCE would style what these assertions read.
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .args(args)
         .output()
@@ -18,16 +20,22 @@ fn run_bill(args: &[&str]) -> (String, String, i32) {
     )
 }
 
+/// The cells after the model name on the first table row whose name starts with `name`.
+fn row(stdout: &str, name: &str) -> Vec<String> {
+    let line = stdout
+        .lines()
+        .find(|l| l.strip_prefix("│ ").is_some_and(|l| l.starts_with(name)))
+        .unwrap_or_else(|| panic!("no row for {name}: {stdout}"));
+    line.split('│').map(str::trim).filter(|c| !c.is_empty()).skip(1).map(String::from).collect()
+}
+
 #[test]
 fn bill_known_model_shows_tokens_and_dollars() {
     let (stdout, _, code) = run_bill(&[fixture("known_model.jsonl").to_str().unwrap()]);
     assert_eq!(code, 0);
     // msg_001 (counted once due to dedup) + msg_002:
     // 3000 input, 500 total cache-write (300+200 from msg_001), 1000 cache-read, 400 output
-    assert!(stdout.contains("3000 input"), "stdout: {stdout}");
-    assert!(stdout.contains("500 cache-write"), "stdout: {stdout}");
-    assert!(stdout.contains("1000 cache-read"), "stdout: {stdout}");
-    assert!(stdout.contains("400 output"), "stdout: {stdout}");
+    assert!(row(&stdout, "claude-sonnet-4-6")[..4] == ["3,000", "500", "1,000", "400"], "stdout: {stdout}");
     // Should have a dollar amount (sonnet 4.6 pricing with TTL-split cache writes)
     assert!(stdout.contains("$0.017"), "stdout: {stdout}");
     assert!(stdout.contains("claude-sonnet-4-6"), "stdout: {stdout}");
@@ -38,17 +46,16 @@ fn bill_deduplicates_message_ids() {
     // known_model.jsonl has msg_001 on two lines. Without dedup, input would be 4000.
     // With dedup, it should be 3000 (msg_001: 1000 + msg_002: 2000).
     let (stdout, _, _) = run_bill(&[fixture("known_model.jsonl").to_str().unwrap()]);
-    assert!(stdout.contains("3000 input"), "dedup failed, stdout: {stdout}");
+    assert!(row(&stdout, "claude-sonnet-4-6")[..4] == ["3,000", "500", "1,000", "400"], "dedup failed, stdout: {stdout}");
     // 4000 would appear if dedup is broken
-    assert!(!stdout.contains("4000 input"), "dedup not working, stdout: {stdout}");
+    assert!(!stdout.contains("4,000"), "dedup not working, stdout: {stdout}");
 }
 
 #[test]
 fn bill_unknown_model_shows_unpriced() {
     let (stdout, _, code) = run_bill(&[fixture("unknown_model.jsonl").to_str().unwrap()]);
     assert_eq!(code, 0);
-    assert!(stdout.contains("500 input"), "stdout: {stdout}");
-    assert!(stdout.contains("(unpriced)"), "stdout: {stdout}");
+    assert_eq!(row(&stdout, "claude-future-7"), ["500", "100", "50", "75", "unpriced"], "stdout: {stdout}");
     assert!(stdout.contains("claude-future-7"), "stdout: {stdout}");
 }
 
@@ -57,8 +64,8 @@ fn bill_malformed_lines_skipped() {
     let (stdout, _, code) = run_bill(&[fixture("malformed.jsonl").to_str().unwrap()]);
     assert_eq!(code, 0);
     // Only the one valid line should contribute
-    assert!(stdout.contains("1000 input"), "stdout: {stdout}");
-    assert!(stdout.contains("200 output"), "stdout: {stdout}");
+    let r = row(&stdout, "claude");
+    assert!(r[0] == "1,000" && r[3] == "200", "stdout: {stdout}");
 }
 
 #[test]
@@ -69,8 +76,8 @@ fn bill_price_override_changes_dollars_not_tokens() {
     let (override_out, _, _) = run_bill(&[p, "--price", "10,10,10,10"]);
 
     // Tokens must be the same in both
-    assert!(default_out.contains("3000 input"), "default: {default_out}");
-    assert!(override_out.contains("3000 input"), "override: {override_out}");
+    assert_eq!(row(&default_out, "claude")[..4], row(&override_out, "claude")[..4]);
+    assert_eq!(row(&override_out, "claude")[0], "3,000", "override: {override_out}");
 
     // Override cost: (3000+300+200+1000+400) * 10 / 1e6 = 0.049
     assert!(override_out.contains("$0.0490"), "override: {override_out}");
@@ -84,6 +91,7 @@ fn bill_no_files_prints_error() {
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .env("HOME", &tmp)
         .env("PIGGY_HOME", tmp.join("piggy"))
@@ -94,7 +102,7 @@ fn bill_no_files_prints_error() {
     assert!(out.stdout.is_empty(), "stdout: {}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "piggybank bill: no transcript files found\n"
+        "✗ piggybank: bill: no transcript files found\n"
     );
 }
 
@@ -109,11 +117,12 @@ fn bill_multi_model_shows_both() {
 #[test]
 fn bill_in_usage_text() {
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("help")
         .output()
         .unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
-    assert!(stdout.contains("piggybank bill"), "usage should mention bill: {stdout}");
+    assert!(stdout.contains("  bill [FILE...]"), "usage should mention bill: {stdout}");
 }
 
 #[test]
@@ -169,6 +178,7 @@ fn bill_default_discovery_maps_session_keys_to_transcripts_once() {
     }
 
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .env("HOME", &tmp)
         .env("PIGGY_HOME", &piggy)
@@ -181,8 +191,8 @@ fn bill_default_discovery_maps_session_keys_to_transcripts_once() {
     assert!(!stdout.contains("session"), "stdout: {stdout}");
     let both = stdout.split("--- conversation").find(|b| b.starts_with(" p/both\n")).unwrap();
     assert!(both.contains("includes 2 subagent transcripts"), "stdout: {stdout}");
-    assert!(both.contains("total: 600021 input"), "stdout: {stdout}");
-    assert!(stdout.contains("total: 604321 tokens"), "stdout: {stdout}");
+    assert_eq!(row(both, "total")[0], "600,021", "stdout: {stdout}");
+    assert!(stdout.contains("TOTAL  604,321 tokens"), "stdout: {stdout}");
 }
 
 /// Run the real hook for each id, then `bill` on the fixture against that hook log.
@@ -204,6 +214,7 @@ fn bill_after_hooking(name: &str, ids: &[&str]) -> String {
         assert!(child.wait().unwrap().success());
     }
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .arg(fixture("never_ran.jsonl"))
         .env("PIGGY_HOME", &piggy)
@@ -217,7 +228,7 @@ fn bill_after_hooking(name: &str, ids: &[&str]) -> String {
 fn bill_lists_exactly_the_call_missing_from_the_hook_log() {
     // toolu_failed (is_error) and toolu_pending (no result) never reach PostToolUse.
     let out = bill_after_hooking("missed", &["toolu_logged"]);
-    assert!(out.contains("  never ran: 1\n    toolu_missed Skill\n"), "{out}");
+    assert!(out.contains("never ran: 1\n  toolu_missed Skill\n"), "{out}");
     for id in ["toolu_logged", "toolu_failed", "toolu_pending"] {
         assert!(!out.contains(id), "{id}: {out}");
     }
@@ -226,7 +237,7 @@ fn bill_lists_exactly_the_call_missing_from_the_hook_log() {
 #[test]
 fn bill_reports_none_missing_when_every_call_was_logged() {
     let out = bill_after_hooking("all", &["toolu_logged", "toolu_missed"]);
-    assert!(out.contains("  never ran: none\n"), "{out}");
+    assert!(out.contains("never ran: none\n"), "{out}");
     assert!(!out.contains("toolu_"), "{out}");
 }
 
