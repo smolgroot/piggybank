@@ -30,7 +30,7 @@ TOTAL  64,220 tokens  $0.1782
 
 - Token usage per model: input, cache-write, cache-read and output.
 - Prices from a built-in table of per-model API prices, or from `--price`. A model missing from the table is shown as `unpriced`, and the TOTAL line says `(some models unpriced)`.
-- Subagent transcripts are added into their parent conversation. With more than one conversation, each table has a `--- conversation` heading and a `total` row.
+- Subagent transcripts are added into their parent conversation. When there is more than one conversation, or a conversation includes subagent transcripts, each table has a `--- conversation` heading and a `total` row.
 - The TOTAL line adds up every conversation, and the gauge under it shows each model's share of the cost.
 - For each conversation, calls that succeeded but are missing from the hook log (`never ran`). Failed and denied calls are left out, because Claude Code doesn't send them to `PostToolUse`.
 

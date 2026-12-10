@@ -7,6 +7,8 @@ fn fixture(name: &str) -> PathBuf {
 
 fn run_bill(args: &[&str]) -> (String, String, i32) {
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        // An inherited CLICOLOR_FORCE would style what these assertions read.
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .args(args)
         .output()
@@ -89,6 +91,7 @@ fn bill_no_files_prints_error() {
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .env("HOME", &tmp)
         .env("PIGGY_HOME", tmp.join("piggy"))
@@ -114,6 +117,7 @@ fn bill_multi_model_shows_both() {
 #[test]
 fn bill_in_usage_text() {
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("help")
         .output()
         .unwrap();
@@ -174,6 +178,7 @@ fn bill_default_discovery_maps_session_keys_to_transcripts_once() {
     }
 
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .env("HOME", &tmp)
         .env("PIGGY_HOME", &piggy)
@@ -209,6 +214,7 @@ fn bill_after_hooking(name: &str, ids: &[&str]) -> String {
         assert!(child.wait().unwrap().success());
     }
     let out = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .arg("bill")
         .arg(fixture("never_ran.jsonl"))
         .env("PIGGY_HOME", &piggy)

@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const ENV_KNOBS: [&str; 6] = ["NO_COLOR", "CLICOLOR_FORCE", "COLUMNS", "COLORTERM", "TERM", "TERM_PROGRAM"];
+const ENV_KNOBS: [&str; 7] = ["NO_COLOR", "CLICOLOR_FORCE", "COLUMNS", "COLORTERM", "TERM", "TERM_PROGRAM", "WT_SESSION"];
 
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("piggy-ui-{name}-{}", std::process::id()));
@@ -14,7 +14,8 @@ fn tmp(name: &str) -> PathBuf {
     d
 }
 
-/// Runs piggybank with a clean color environment plus `env`, under `home` as both HOME and PIGGY_HOME.
+/// Runs piggybank with a clean color environment plus `env` (an empty value unsets), under `home` as both
+/// HOME and PIGGY_HOME.
 fn run(home: &Path, args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Output {
     let mut c = Command::new(env!("CARGO_BIN_EXE_piggybank"));
     c.args(args)
@@ -29,7 +30,11 @@ fn run(home: &Path, args: &[&str], env: &[(&str, &str)], stdin: &[u8]) -> Output
         c.env_remove(k);
     }
     for (k, v) in env {
-        c.env(k, v);
+        if v.is_empty() {
+            c.env_remove(k);
+        } else {
+            c.env(k, v);
+        }
     }
     let mut child = c.spawn().unwrap();
     child.stdin.take().unwrap().write_all(stdin).unwrap();
@@ -119,6 +124,14 @@ fn xterm_256_uses_palette_escapes_not_truecolor() {
     assert!(s.contains("38;5;"), "{s}");
     assert!(!s.contains("38;2;"), "{s}");
     assert!(has_banner(&s), "{s}");
+    // The pig's outline, #3b1d2e, is nearest to gray 236.
+    assert!(s.contains("\x1b[38;5;236m"), "{s}");
+}
+
+#[test]
+fn windows_terminal_gets_truecolor_and_the_banner() {
+    let s = text(&run(&tmp("wt"), &["help"], &[("CLICOLOR_FORCE", "1"), ("WT_SESSION", "x")], b"").stdout);
+    assert!(s.contains(ACCENT_TRUE) && has_banner(&s), "{s}");
 }
 
 #[test]
@@ -126,6 +139,10 @@ fn sixteen_colors_style_without_the_banner() {
     let s = text(&run(&tmp("16"), &["help"], &[("CLICOLOR_FORCE", "1"), ("TERM", "xterm")], b"").stdout);
     assert!(s.contains('\x1b') && !s.contains("38;5;") && !s.contains("38;2;"), "{s}");
     assert!(!has_banner(&s), "{s}");
+    // Commands keep the pink slot (magenta in the VHS theme), apart from the dim args.
+    assert!(s.contains("\x1b[35mhook") && s.contains("\x1b[90m<id>"), "{s}");
+    let out = run(&tmp("16-err"), &["bogus"], &[("CLICOLOR_FORCE", "1"), ("TERM", "xterm")], b"");
+    assert!(text(&out.stderr).starts_with("\x1b[35m✗ piggybank:"), "{}", text(&out.stderr));
 }
 
 #[test]
@@ -224,6 +241,13 @@ fn errors_start_with_a_cross_and_keep_exit_codes() {
         assert!(err.starts_with("✗ piggybank: "), "{args:?}: {err}");
         assert!(!err.contains('\x1b'), "{args:?}: {err}");
     }
+}
+
+#[test]
+fn init_with_no_harness_still_opens_with_the_banner() {
+    let env = [TRUECOLOR[0], TRUECOLOR[1], ("COPILOT_HOME", "")];
+    let s = text(&run(&tmp("init-none"), &["init"], &env, b"").stdout);
+    assert!(has_banner(&s) && s.contains("no ~/.claude or ~/.copilot found"), "{s}");
 }
 
 #[test]

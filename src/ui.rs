@@ -49,6 +49,8 @@ impl Term {
         let term = env_set("TERM").unwrap_or_default();
         let depth = on.then(|| match env_set("COLORTERM").as_deref() {
             Some("truecolor" | "24bit") => Depth::True,
+            // Windows Terminal has 24-bit color but sets neither COLORTERM nor TERM.
+            _ if env_set("WT_SESSION").is_some() => Depth::True,
             _ if term.contains("256color") => Depth::Xterm256,
             _ => Depth::Ansi16,
         });
@@ -265,7 +267,7 @@ fn xterm256(c: Rgb) -> u8 {
     let (r, g, b) = (near(c.0), near(c.1), near(c.2));
     let cube = Rgb(LEVELS[r], LEVELS[g], LEVELS[b]);
     let avg = (u32::from(c.0) + u32::from(c.1) + u32::from(c.2)) / 3;
-    let gi = (avg.saturating_sub(8) / 10).min(23) as u8;
+    let gi = ((avg + 5).saturating_sub(8) / 10).min(23) as u8;
     let gv = 8 + 10 * gi;
     if dist(c, Rgb(gv, gv, gv)) < dist(c, cube) {
         232 + gi
@@ -274,8 +276,17 @@ fn xterm256(c: Rgb) -> u8 {
     }
 }
 
-/// Nearest of the 16 standard colors (xterm defaults), 0-15.
+/// ANSI-16 slot, 0-15. The brand roles take the slots the VHS theme (docs/demo/theme.tape) gives their colors,
+/// since nearest-RGB would turn the pink into gray and lose it against the dim text. Anything else: nearest
+/// of the xterm defaults.
 fn ansi16(c: Rgb) -> u8 {
+    match c {
+        ACCENT => return 5,
+        GOLD => return 3,
+        CREAM => return 7,
+        DIM => return 8,
+        _ => {}
+    }
     const P: [Rgb; 16] = [
         Rgb(0, 0, 0), Rgb(205, 0, 0), Rgb(0, 205, 0), Rgb(205, 205, 0),
         Rgb(0, 0, 238), Rgb(205, 0, 205), Rgb(0, 205, 205), Rgb(229, 229, 229),

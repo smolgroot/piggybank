@@ -4,6 +4,7 @@ use std::process::{Command, Stdio};
 
 fn run(home: &std::path::Path, args: &[&str], stdin: &str) -> String {
     let mut c = Command::new(env!("CARGO_BIN_EXE_piggybank"))
+        .env_remove("CLICOLOR_FORCE")
         .args(args)
         .env("PIGGY_HOME", home)
         .stdin(Stdio::piped())

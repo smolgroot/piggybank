@@ -115,7 +115,8 @@ fn copy_out_of_node_modules() -> Result<Option<String>, String> {
     let old = installed_version(&dest);
     replace_binary(&me, &dest)?;
     match old {
-        Some(o) => println!("{}", ui::out().done(&format!("binary upgraded {o} to {}", env!("CARGO_PKG_VERSION")), dest.display())),
+        Some(o) if o == env!("CARGO_PKG_VERSION") => println!("{}", ui::out().done(&format!("binary {o} reinstalled"), dest.display())),
+        Some(o) => println!("{}", ui::out().done(&format!("binary {o} replaced by {}", env!("CARGO_PKG_VERSION")), dest.display())),
         None => println!("{}", ui::out().done("binary copied", dest.display())),
     }
     warn_if_off_path(&dir);
@@ -259,6 +260,7 @@ pub fn run(args: &[String]) -> i32 {
             let c = home.join(".claude").exists();
             let p = home.join(".copilot").exists() || std::env::var_os("COPILOT_HOME").is_some();
             if !c && !p {
+                print!("{}", t.banner());
                 println!("{}", t.warn("no ~/.claude or ~/.copilot found. Run `piggybank init claude` or `piggybank init copilot`."));
                 return 0;
             }
