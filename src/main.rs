@@ -39,7 +39,7 @@ fn usage(t: &ui::Term, banner: bool) -> String {
         let plain = if args.is_empty() { cmd.to_string() } else { format!("{cmd} {args}") };
         out += &format!("  {}", t.paint(ui::ACCENT, cmd));
         if !args.is_empty() {
-            out += &format!(" {}", t.paint(ui::GOLD, args));
+            out += &format!(" {}", t.paint(ui::DIM, args));
         }
         let mut desc = desc.iter();
         if plain.len() + 2 < COL {

@@ -27,6 +27,7 @@ fn place_binary(root: &Path, rel: &str) -> PathBuf {
 fn init_from(bin: &Path, home: &Path, bin_dir: Option<&Path>, target: &str) -> (String, String) {
     let mut c = Command::new(bin);
     c.args(["init", target])
+        .env_remove("CLICOLOR_FORCE")
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("LOCALAPPDATA", home.join("AppData").join("Local"))
@@ -117,6 +118,7 @@ fn outside_node_modules_registers_its_own_path() {
 
 fn run_init(bin: &Path, home: &Path, bin_dir: &Path, path_env: &str, args: &[&str]) -> (String, String) {
     let out = Command::new(bin)
+        .env_remove("CLICOLOR_FORCE")
         .arg("init")
         .args(args)
         .env("HOME", home)
