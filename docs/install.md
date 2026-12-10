@@ -20,4 +20,14 @@ Both put the binary in `~/.local/bin` (`%LOCALAPPDATA%\piggybank\bin` on Windows
 
 To upgrade, rerun `npx @smolgroot/piggybank@latest init`. It replaces the binary and prints the old and new versions. `init --remove` unhooks piggybank but leaves the binary, so delete it yourself if you want it gone.
 
+## Verify a download
+
+Every release archive has a signed build-provenance attestation, which shows it was built by this repo's release workflow. The `.sha256` files only catch broken downloads, because they come from the same place as the archive. To check an archive you downloaded, use the [GitHub CLI](https://cli.github.com/):
+
+```sh
+gh attestation verify piggybank-x86_64-unknown-linux-musl.tar.gz --repo smolgroot/piggybank
+```
+
+Releases before v0.1.2 have no attestations.
+
 Next: [Harnesses](./harnesses) explains what `init` hooks into, and how to set it up by hand.

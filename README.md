@@ -54,6 +54,8 @@ Both put the binary in `~/.local/bin` (`%LOCALAPPDATA%\piggybank\bin` on Windows
 
 To upgrade, rerun `npx @smolgroot/piggybank@latest init`. It replaces the binary and prints the old and new versions. `init --remove` unhooks piggybank but leaves the binary, so delete it yourself if you want it gone.
 
+Release archives carry signed build provenance: check one with `gh attestation verify <archive> --repo smolgroot/piggybank` ([details](https://smolgroot.github.io/piggybank/install#verify-a-download)).
+
 ![piggybank demo](docs/public/demo.gif)
 
 - 🐖 **Lossless**: `piggybank show <id>` returns every elided byte of the Original.
