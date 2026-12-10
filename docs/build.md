@@ -1,10 +1,22 @@
 # Build
 
+piggybank is a single Rust binary. Build it, test it, and run the same checks CI runs:
+
 ```sh
 cargo build --release   # target/release/piggybank
 cargo test
 scripts/check           # what CI runs
 ```
+
+## Docs GIFs
+
+Each VHS tape under `docs/demo/` renders a GIF the docs use. CI doesn't run VHS, so re-render locally and commit the GIFs:
+
+```sh
+cargo build --release && PATH=$PWD/target/release:$PATH scripts/render-gifs.sh
+```
+
+## Release
 
 To release, bump the version, tag and push; CI builds 5 targets with sha256 and publishes the release.
 
@@ -18,7 +30,12 @@ git tag v0.1.0 && git push --tags
 
 ## npm release
 
-The same tag push also publishes to npm. The `npm` job in the release workflow runs after the binaries are uploaded. It downloads the release archives, checks each against its `.sha256`, unpacks each binary into its platform package, sets every package version from the tag (failing if the tag and `Cargo.toml` differ), and publishes with trusted publishing and `--provenance`, with no token. The five `@smolgroot/piggybank-<os>-<cpu>` packages go first and `@smolgroot/piggybank` last.
+The same tag push also publishes to npm. The `npm` job in the release workflow runs after the binaries are uploaded:
+
+1. It downloads the release archives and checks each against its `.sha256`.
+2. It unpacks each binary into its platform package.
+3. It sets every package version from the tag, failing if the tag and `Cargo.toml` differ.
+4. It publishes with trusted publishing and `--provenance`, with no token. The five `@smolgroot/piggybank-<os>-<cpu>` packages go first and `@smolgroot/piggybank` last.
 
 If npm fails, rerun the `npm` job on its own; it never touches the GitHub release, and already-published packages are skipped.
 
@@ -38,5 +55,7 @@ done
 ```
 
 Every later release publishes straight to `latest`.
+
+## License
 
 Licensed under the MIT license.

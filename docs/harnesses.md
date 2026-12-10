@@ -1,5 +1,13 @@
 # Harnesses
 
+Your AI coding agent runs tools and reads what they print. piggybank plugs into the agent so it can check that output before the agent reads it. One command sets this up, and the same command takes it out again.
+
+![piggybank init hooking piggybank into a project](/init.gif)
+
+## How it plugs in
+
+piggybank hooks into the harness, the program that runs your agent's tools. After each tool call, the harness hands the output to piggybank. If the output repeats an Original from the same Session, piggybank hands back a one-line **Marker** instead. Otherwise the output passes through unchanged.
+
 | Harness | How | Replace mechanism |
 |---|---|---|
 | Claude Code | `PostToolUse` and `PreCompact` in `~/.claude/settings.json` | `hookSpecificOutput.updatedToolOutput` (same shape as the tool's own output) |
@@ -8,10 +16,16 @@
 
 `filter` only dedups UTF-8 text. Any other input is passed through byte for byte.
 
-## `piggybank init`
+The [install](./install) commands run `init` for you; see [Configuration](./configuration) for the installer variables.
 
-`piggybank init claude|copilot|all|auto [--project] [--remove]` sets up a harness by hand (`auto` picks whichever of `~/.claude` and `~/.copilot` exists). It also installs a short skill that explains **Markers** to the agent. It is safe to rerun and backs up a JSON file before changing it; a settings file it can't parse is left alone with an error. `--remove` undoes it. `--project` writes to `.claude/` or `.github/` in the current directory. The hook command holds the absolute path of your `piggybank` binary, so teammates sharing those files need it at the same path.
+## Reference: `piggybank init`
 
-![piggybank init in a project](/shots/init.png)
+`piggybank init claude|copilot|all|auto [--project] [--remove]`
 
-The install script runs `init` for you; see [Configuration](./configuration) for the installer variables.
+- `auto` picks whichever of `~/.claude` and `~/.copilot` exists.
+- It also installs a short skill that explains **Markers** to the agent.
+- It is safe to rerun, and it backs up a JSON file before changing it. A settings file it can't parse is left alone with an error.
+- `--remove` undoes it.
+- `--project` writes to `.claude/` or `.github/` in the current directory.
+
+The hook command holds the absolute path of your `piggybank` binary, so teammates sharing those files need it at the same path.

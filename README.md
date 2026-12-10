@@ -52,7 +52,7 @@ Both put the binary in `~/.local/bin` (`%LOCALAPPDATA%\piggybank\bin` on Windows
 
 To upgrade, rerun `npx @smolgroot/piggybank@latest init`. It replaces the binary and prints the old and new versions. `init --remove` unhooks piggybank but leaves the binary, so delete it yourself if you want it gone.
 
-![piggybank demo](docs/demo/demo.gif)
+![piggybank demo](docs/public/demo.gif)
 
 - 🐖 **Lossless**: `piggybank show <id>` returns every elided byte of the Original.
 - 🐖 **Fails open**: bad input or an error means your agent sees the tool's own output.
