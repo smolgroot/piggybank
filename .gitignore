@@ -2,3 +2,7 @@ target/
 node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+
+
+# local skills
+.agents/skills/*
