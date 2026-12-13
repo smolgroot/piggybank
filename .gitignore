@@ -2,4 +2,7 @@ target/
 node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
-docs/demo/shots.gif
+
+
+# local skills
+.agents/skills/*

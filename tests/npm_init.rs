@@ -27,6 +27,7 @@ fn place_binary(root: &Path, rel: &str) -> PathBuf {
 fn init_from(bin: &Path, home: &Path, bin_dir: Option<&Path>, target: &str) -> (String, String) {
     let mut c = Command::new(bin);
     c.args(["init", target])
+        .env_remove("CLICOLOR_FORCE")
         .env("HOME", home)
         .env("USERPROFILE", home)
         .env("LOCALAPPDATA", home.join("AppData").join("Local"))
@@ -57,7 +58,7 @@ fn assert_copied_and_runs(cmd: &str, expected_dir: &Path, stdout: &str) {
     assert!(Command::new(&p).arg("version").output().unwrap().status.success());
     let printed = stdout
         .lines()
-        .find_map(|l| l.split_once("copied -> ").map(|(_, rest)| rest.trim()))
+        .find_map(|l| l.split_once("binary copied → ").map(|(_, rest)| rest.trim()))
         .unwrap_or_else(|| panic!("init should print where it copied the binary: {stdout}"));
     assert_eq!(PathBuf::from(printed).canonicalize().unwrap(), p.canonicalize().unwrap(), "{stdout}");
 }
@@ -117,6 +118,7 @@ fn outside_node_modules_registers_its_own_path() {
 
 fn run_init(bin: &Path, home: &Path, bin_dir: &Path, path_env: &str, args: &[&str]) -> (String, String) {
     let out = Command::new(bin)
+        .env_remove("CLICOLOR_FORCE")
         .arg("init")
         .args(args)
         .env("HOME", home)

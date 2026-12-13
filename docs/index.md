@@ -2,20 +2,45 @@
 layout: home
 hero:
   name: piggybank
+  text: Keep the change.
   image:
     src: /piggybank-animated.svg
     alt: piggybank
-  tagline: Agents pay twice for repeated tool output. piggybank swaps each repeat for a one-line Marker.
+  tagline: Your AI agents repeat the same commands, re-send the same results to their LLM, and you pay each time. piggybank remembers and keeps the change.
   actions:
     - theme: brand
+      text: Get started
+      link: /install
+    - theme: alt
       text: How it works
       link: /how-it-works
+features:
+  - title: Pays once, not twice
+    details: When your AI reads something it already saw, piggybank swaps it for a short note.
+    link: /how-it-works
+  - title: Nothing goes missing
+    details: Ask for the full text back at any time and you get it exactly as it was.
+    link: /lossless
+  - title: Keeps chats apart
+    details: Only repeats inside the same chat count, so nothing leaks between them.
+    link: /sessions
+  - title: Safe by default
+    details: Anything odd passes straight through, untouched.
+    link: /safety-rails
+  - title: Works with your tools
+    details: Plugs into the AI coding tools you already use.
+    link: /harnesses
+  - title: See your savings
+    details: Check what it saved and what you would have paid.
+    link: /stats
 ---
 
-## Features
+<div class="steps">
 
-- [How it works](/how-it-works): what gets replaced by a Marker, and when.
-- [Lossless](/lossless): `piggybank show <id>` returns the Original byte for byte.
-- [Sessions](/sessions): repeats are only matched within one agent's conversation.
-- [Safety rails](/safety-rails): bad input passes through untouched.
-- [Configuration](/configuration), [stats](/stats) and [bill](/bill): tune it and see what it did.
+1. **Your AI reads things.** Files, logs, test output.
+2. **It reads them again.** And pays again, every time.
+3. **piggybank keeps the change.** Repeats become a short note; the money stays in your pocket.
+
+</div>
+
+<div class="pixel-frame"><img src="/demo.gif" alt="piggybank in action"></div>

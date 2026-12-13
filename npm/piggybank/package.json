@@ -1,5 +1,5 @@
 {
-  "name": "piggybank",
+  "name": "@smolgroot/piggybank",
   "version": "0.0.0",
   "description": "Replaces tool output an agent has already seen with a short pointer, losslessly",
   "license": "MIT",

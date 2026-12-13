@@ -2,9 +2,11 @@
 
 <img src="docs/public/piggybank-animated.svg" alt="piggybank" width="200">
 
-<h1>Because Re-Sending 4k passing tests is not your Retiring Plan.</h1>
+<p>Your AI agents repeat the same commands,<br> re-send the same results to their LLM,<br> and you pay token usage each time.</p>
 
-<p>A Rust PostToolUse hook for your AI harness that trims tool output and **cuts real API bills.**</p>
+<h1><code>piggybank</code> remembers and keeps the change</h1>
+
+<p>A Rust PostToolUse hook for your AI harness that trims tool output and <b>cuts real API bills.</b></p>
 
 <a href="https://github.com/smolgroot/piggybank/actions/workflows/ci.yml"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/smolgroot/piggybank/ci.yml?style=flat-square&label=ci&labelColor=000000"></a>
 <a href="https://github.com/smolgroot/piggybank/releases"><img alt="release" src="https://img.shields.io/github/v/release/smolgroot/piggybank?style=flat-square&labelColor=000000&color=ee5f86"></a>
@@ -14,7 +16,7 @@
 
 </div>
 
-No savings percentage promised: bytes are not billed tokens. Run `piggybank bill` to see what your own conversations cost.
+---
 
 Agents re-run the same commands and re-read the same files, and each repeat goes back into the context. It is billed again on every later turn.
 
@@ -36,11 +38,25 @@ After, one **Marker**:
 
 ## Install
 
+With Node installed (Linux, macOS and Windows):
+
+```sh
+npx @smolgroot/piggybank init
+```
+
+Or without Node (Linux and macOS):
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/smolgroot/piggybank/main/install.sh | sh
 ```
 
-![piggybank demo](docs/demo/demo.gif)
+Both put the binary in `~/.local/bin` (`%LOCALAPPDATA%\piggybank\bin` on Windows; set `PIGGY_BIN_DIR` to change it) and hook it into your agent. **That directory must be on your `PATH`**: Markers tell the agent to run `piggybank show`, and `init` warns if it isn't. It never edits your shell config.
+
+To upgrade, rerun `npx @smolgroot/piggybank@latest init`. It replaces the binary and prints the old and new versions. `init --remove` unhooks piggybank but leaves the binary, so delete it yourself if you want it gone.
+
+Release archives carry signed build provenance: check one with `gh attestation verify <archive> --repo smolgroot/piggybank` ([details](https://smolgroot.github.io/piggybank/install#verify-a-download)).
+
+![piggybank demo](docs/public/demo.gif)
 
 - 🐖 **Lossless**: `piggybank show <id>` returns every elided byte of the Original.
 - 🐖 **Fails open**: bad input or an error means your agent sees the tool's own output.

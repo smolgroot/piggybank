@@ -1,0 +1,205 @@
+/* Playful theme: the logo's palette, rounded corners, chunky offset shadows, Fredoka for display text.
+   Colors come from docs/public/piggybank-animated.svg. */
+
+@font-face {
+  font-family: 'Fredoka';
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/fredoka-600.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Fredoka';
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/fredoka-700.woff2') format('woff2');
+}
+
+:root {
+  --pig-cream: #fff4c4;
+  --pig-cream-2: #fff1a6;
+  --pig-pink: #ee5f86;
+  --pig-pink-dark: #b84a6c;
+  --pig-pink-light: #f28aa6;
+  --pig-gold: #ffc93c;
+  --pig-gold-dark: #d9901c;
+  --pig-brown: #7a4710;
+
+  --pig-font: 'Fredoka', var(--vp-font-family-base);
+  --pig-line: var(--pig-brown);
+  --pig-radius: 14px;
+  /* A cartoon "sticker" look: a solid outline and a solid drop below, no blur. */
+  --pig-shadow: 0 0 0 2px var(--pig-line), 0 5px 0 2px var(--pig-line);
+
+  --vp-c-bg: var(--pig-cream);
+  --vp-c-bg-alt: var(--pig-cream-2);
+  --vp-c-bg-elv: var(--pig-cream);
+  --vp-c-bg-soft: var(--pig-cream-2);
+  --vp-c-text-1: var(--pig-brown);
+  --vp-c-text-2: #8f5a22;
+  --vp-c-text-3: #a87a45;
+  --vp-c-divider: rgba(122, 71, 16, 0.25);
+  --vp-c-border: rgba(122, 71, 16, 0.4);
+  --vp-c-gutter: rgba(122, 71, 16, 0.15);
+
+  --vp-c-brand-1: var(--pig-pink-dark);
+  --vp-c-brand-2: var(--pig-pink);
+  --vp-c-brand-3: var(--pig-pink);
+  --vp-c-brand-soft: rgba(238, 95, 134, 0.18);
+
+  --vp-c-default-soft: var(--pig-cream-2);
+  --vp-code-bg: var(--pig-cream-2);
+  --vp-code-color: var(--pig-pink-dark);
+  /* Light code blocks stay near-white: the light syntax theme's token colours need a light background. */
+  --vp-code-block-bg: #fffdf2;
+  --vp-code-block-color: var(--pig-brown);
+  --vp-code-copy-code-bg: var(--pig-cream-2);
+
+  --vp-button-brand-bg: var(--pig-pink);
+  --vp-button-brand-border: var(--pig-brown);
+  --vp-button-brand-text: #ffffff;
+  --vp-button-brand-hover-bg: var(--pig-pink-light);
+  --vp-button-brand-hover-border: var(--pig-brown);
+  --vp-button-brand-hover-text: #ffffff;
+  --vp-button-brand-active-bg: var(--pig-pink-dark);
+  --vp-button-alt-bg: var(--pig-gold);
+  --vp-button-alt-border: var(--pig-brown);
+  --vp-button-alt-text: var(--pig-brown);
+  --vp-button-alt-hover-bg: var(--pig-cream-2);
+  --vp-button-alt-hover-border: var(--pig-brown);
+  --vp-button-alt-hover-text: var(--pig-brown);
+
+  --vp-home-hero-name-color: var(--pig-pink);
+  --vp-custom-block-tip-bg: rgba(255, 201, 60, 0.25);
+  --vp-custom-block-tip-border: var(--pig-gold-dark);
+}
+
+/* Night: warm chocolate browns from the logo's outline colour, same pink and gold. */
+.dark {
+  --pig-line: #120b05;
+
+  --vp-c-bg: #21160d;
+  --vp-c-bg-alt: #2b1d11;
+  --vp-c-bg-elv: #2b1d11;
+  --vp-c-bg-soft: #382616;
+  --vp-c-text-1: var(--pig-cream);
+  --vp-c-text-2: #f2dca0;
+  --vp-c-text-3: #c9a96a;
+  --vp-c-divider: rgba(255, 244, 196, 0.15);
+  --vp-c-border: rgba(255, 244, 196, 0.25);
+  --vp-c-gutter: #120b05;
+
+  --vp-c-brand-1: var(--pig-pink-light);
+  --vp-c-brand-2: var(--pig-pink);
+  --vp-c-brand-3: var(--pig-pink);
+
+  --vp-c-default-soft: #382616;
+  --vp-code-bg: #382616;
+  --vp-code-color: var(--pig-gold);
+  --vp-code-block-bg: #170f08;
+  --vp-code-block-color: var(--pig-cream);
+  --vp-code-copy-code-bg: #382616;
+
+  --vp-button-brand-border: var(--pig-line);
+  --vp-button-brand-hover-border: var(--pig-line);
+  --vp-button-alt-border: var(--pig-line);
+  --vp-button-alt-hover-bg: var(--pig-gold-dark);
+  --vp-button-alt-hover-border: var(--pig-line);
+}
+
+/* Display font for page titles, section headings, the hero, the site title and buttons only. */
+.vp-doc h1,
+.vp-doc h2,
+.VPHero .name,
+.VPHero .text,
+.VPNavBarTitle .title,
+.VPButton,
+.VPFeature .title {
+  font-family: var(--pig-font);
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+/* Buttons: pill-shaped and bouncy, they press down into their shadow. */
+.VPButton {
+  border-radius: 999px !important;
+  border: 0 !important;
+  box-shadow: var(--pig-shadow);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.VPButton:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 2px var(--pig-line), 0 7px 0 2px var(--pig-line);
+}
+.VPButton:active {
+  transform: translateY(4px);
+  box-shadow: 0 0 0 2px var(--pig-line), 0 1px 0 2px var(--pig-line);
+}
+
+/* Cards, code, tips and tables: rounded stickers. */
+.VPFeature,
+.vp-doc div[class*='language-'],
+.vp-doc .custom-block,
+.VPLocalSearchBox .shell,
+.DocSearch-Modal {
+  border-radius: var(--pig-radius) !important;
+  border: 0;
+  box-shadow: var(--pig-shadow);
+}
+.VPFeature {
+  transition: transform 0.15s ease;
+}
+.VPFeature:hover {
+  transform: translateY(-3px) rotate(-0.5deg);
+}
+.vp-doc div[class*='language-'] {
+  margin: 18px 2px 22px;
+}
+.vp-doc img {
+  border-radius: var(--pig-radius);
+  box-shadow: var(--pig-shadow);
+  margin: 4px 2px 10px;
+}
+/* The pixel-art logo keeps hard pixels. */
+.VPNavBarTitle img,
+.VPHero .image-src {
+  image-rendering: pixelated;
+}
+
+/* Install page: which systems each command works on. */
+.os-row {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 4px;
+  font-family: var(--pig-font);
+  font-weight: 600;
+}
+.os-row span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.os-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* Landing page: plain-words steps and the demo GIF in a rounded frame. */
+.steps,
+.pixel-frame {
+  max-width: 960px;
+  margin: 48px auto 0;
+  padding: 0 24px;
+}
+.pixel-frame {
+  border-radius: var(--pig-radius);
+  overflow: hidden;
+  box-shadow: 0 0 0 3px var(--vp-c-text-1), 0 8px 0 3px var(--pig-pink);
+  padding: 0;
+  line-height: 0;
+}
+.pixel-frame img {
+  width: 100%;
+  margin: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
